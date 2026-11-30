@@ -690,6 +690,8 @@
     "loading": "Chargement des brouillons…",
     "emptyTitle": "Aucun brouillon",
     "emptyDescription": "Les messages que tu commenceras à écrire apparaîtront ici.",
+    "readOnlyEmpty": "Aucun brouillon à consulter pour le moment.",
+    "readOnly": "Consultation seule : tu peux lire les brouillons, mais pas les modifier, les supprimer ni en envoyer.",
     "writeMessage": "Écrire un message",
     "listLabel": "Liste des brouillons",
     "noSubject": "Sans objet",

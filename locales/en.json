@@ -690,6 +690,8 @@
     "loading": "Loading drafts…",
     "emptyTitle": "No drafts",
     "emptyDescription": "Messages you start writing will appear here.",
+    "readOnlyEmpty": "There are no drafts to view yet.",
+    "readOnly": "Read only: you can view drafts, but cannot edit, delete, or send them.",
     "writeMessage": "Write a message",
     "listLabel": "Draft list",
     "noSubject": "No subject",
