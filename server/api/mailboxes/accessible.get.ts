@@ -1,5 +1,5 @@
-import type { MailStorageBindings } from '../utils/mail-store'
-import { getWorkspaceUserFromContext } from '../utils/account-auth'
+import type { MailStorageBindings } from '../../utils/mail-store'
+import { getWorkspaceUserFromContext } from '../../utils/account-auth'
 
 export default defineEventHandler(async (event) => {
   const user = getWorkspaceUserFromContext(event)
@@ -9,7 +9,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const result = await bindings.DB.prepare(`
-    SELECT lower(trim(mailboxes.address)) AS address
+    SELECT DISTINCT lower(trim(mailboxes.address)) AS address, lower(trim(workspace_domains.domain)) AS domain
     FROM mailboxes
     JOIN workspace_domains
       ON workspace_domains.id = mailboxes.domain_id
@@ -26,8 +26,8 @@ export default defineEventHandler(async (event) => {
       AND mailboxes.status = 'active'
       AND workspace_domains.verification_status IN ('verified', 'legacy_unverified')
     ORDER BY address COLLATE NOCASE
-  `).bind(user.id, user.activeWorkspaceId).all<{ address: string }>()
+  `).bind(user.id, user.activeWorkspaceId).all<{ address: string, domain: string }>()
 
   setResponseHeader(event, 'Cache-Control', 'private, no-store')
-  return result.results.map(row => row.address)
+  return { mailboxes: result.results }
 })

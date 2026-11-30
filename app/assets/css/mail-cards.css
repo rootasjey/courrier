@@ -447,8 +447,9 @@
   .mailbox-view .compose-button span { display: none; }
   .mailbox-view .compose-button { width: 39px; padding: 0; }
   .mailbox-view .compose-button svg { width: 18px; height: 18px; }
-  .mailbox-view .recipient-filter { grid-column: 1 / -1; width: 100%; align-items: stretch; flex-direction: column; }
-  .mailbox-view .recipient-filter select { width: 100%; max-width: none; }
+  .mailbox-view .recipient-filter, .mailbox-view .mailbox-filter { grid-column: 1 / -1; width: 100%; align-items: stretch; flex-direction: column; }
+  .mailbox-view .recipient-filter select, .mailbox-view .mailbox-filter select { width: 100%; max-width: none; }
+  .mailbox-view .mailbox-filter-error { grid-column: 1 / -1; }
   .thread-selection-row.thread-card-lavender,
   .thread-selection-row.thread-card-relief { min-height: 178px; }
   .is-thread-reader .thread-subject-header { padding-inline: 0; }
