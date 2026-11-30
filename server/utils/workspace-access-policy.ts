@@ -88,6 +88,7 @@ export function permissionFor(path: string, method: string): WorkspaceMailPermis
     if (path === '/api/messages' || path === '/api/search' || path === '/api/files' || path === '/api/outgoing-drafts'
       || path === '/api/contacts' || path === '/api/contacts/profile' || path === '/api/contacts/suggestions' || path === '/api/contacts/avatars'
       || path === '/api/tags'
+      || path === '/api/mailbox-recipients'
       || /^\/api\/contacts\/[0-9a-f-]{36}\/avatar$/i.test(path)
       || path === '/api/activity'
       || /^\/api\/messages\/[^/]+\/draft$/.test(path)

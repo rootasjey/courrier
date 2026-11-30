@@ -12,6 +12,8 @@ type CollectionMessage<Tag extends CollectionTag> = {
   isSetAside: boolean
   isReplyLater: boolean
   isRead: boolean
+  isOutgoing?: boolean
+  recipientAddress?: string
   timestamp: string
   threadSubject: string | null
   subject: string
@@ -67,15 +69,26 @@ export function useMailThreadCollections<
   activeFolder: ComputedRef<MailboxKey>
   search: ComputedRef<string>
   selectedTagId: ComputedRef<string>
+  selectedRecipientAddress: ComputedRef<string>
+  showFullThread: ComputedRef<boolean>
 }) {
   const folderMessages = computed(() => options.messages.value.filter((message) => {
-    if (options.activeFolder.value === 'Set Aside') return message.folder === 'Imbox' && message.isSetAside
-    if (options.activeFolder.value === 'Reply Later') return message.isReplyLater
-    if (options.activeFolder.value === 'Imbox') return message.folder === 'Imbox' && !message.isSetAside && !message.isReplyLater
-    return message.folder === options.activeFolder.value && !message.isReplyLater
+    const belongsToFolder = options.activeFolder.value === 'Set Aside'
+      ? message.folder === 'Imbox' && message.isSetAside
+      : options.activeFolder.value === 'Reply Later'
+        ? message.isReplyLater
+        : options.activeFolder.value === 'Imbox'
+          ? message.folder === 'Imbox' && !message.isSetAside && !message.isReplyLater
+          : message.folder === options.activeFolder.value && !message.isReplyLater
+    if (!belongsToFolder) return false
+    if (!options.selectedRecipientAddress.value || options.showFullThread.value) return true
+    return !message.isOutgoing && message.recipientAddress === options.selectedRecipientAddress.value
   }))
 
   const folderThreads = computed(() => groupMessages(folderMessages.value))
+  const matchesRecipient = (message: Message) => !options.selectedRecipientAddress.value
+    || options.showFullThread.value
+    || (!message.isOutgoing && message.recipientAddress === options.selectedRecipientAddress.value)
 
   const visibleThreads = computed(() => {
     const query = options.search.value.trim().toLocaleLowerCase('fr')
@@ -100,11 +113,11 @@ export function useMailThreadCollections<
     : feedEditions.value)
 
   const setAsideThreads = computed(() => groupMessages(options.messages.value.filter(message =>
-    message.folder === 'Imbox' && message.isSetAside,
+    message.folder === 'Imbox' && message.isSetAside && matchesRecipient(message),
   )).filter(thread => !options.selectedTagId.value || thread.tags.some(tag => tag.id === options.selectedTagId.value))
     .sort((a, b) => b.latest.timestamp.localeCompare(a.latest.timestamp)))
 
-  const replyLaterThreads = computed(() => groupMessages(options.messages.value.filter(message => message.isReplyLater))
+  const replyLaterThreads = computed(() => groupMessages(options.messages.value.filter(message => message.isReplyLater && matchesRecipient(message)))
     .filter(thread => !options.selectedTagId.value || thread.tags.some(tag => tag.id === options.selectedTagId.value))
     .sort((a, b) => b.latest.timestamp.localeCompare(a.latest.timestamp)))
 

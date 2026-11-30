@@ -163,6 +163,7 @@ export default defineEventHandler(async (event) => {
       sender: message.sender_name || message.sender_address || message.envelope_from,
       address: message.sender_address || message.envelope_from,
       recipient: message.is_outgoing ? message.envelope_to : '',
+      recipientAddress: message.is_outgoing ? '' : message.envelope_to.trim().toLocaleLowerCase('en-US'),
       isOutgoing: Boolean(message.is_outgoing),
       mailboxDomain: message.mailbox_domain,
       subject: message.subject,

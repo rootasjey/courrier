@@ -31,6 +31,9 @@
 .reply-later-stack-all:hover { background: color-mix(in srgb, #4e73d8 10%, var(--paper)); }
 .inbox-heading { position: relative; display: grid; justify-items: center; min-height: 157px; padding: 20px 0 25px; }
 .inbox-heading h1 { margin: 22px 0 0; color: var(--ink); font-size: clamp(40px, 4.2vw, 58px); font-weight: 730; letter-spacing: -2.5px; line-height: 1.06; }
+.recipient-filter { display: flex; max-width: 100%; align-items: center; justify-content: center; gap: 9px; margin-top: 12px; color: var(--muted); font-size: 12px; }
+.recipient-filter select { max-width: min(100%, 340px); min-height: 36px; padding: 6px 30px 6px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); color: var(--ink); font: inherit; }
+.recipient-filter select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .heading-actions { position: absolute; top: 5px; right: 0; left: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .compose-button { min-height: 48px; gap: 9px; padding-inline: 18px; margin-left: auto; font-size: 16px; }
 .compose-button svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
