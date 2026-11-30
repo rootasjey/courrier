@@ -65,6 +65,7 @@
               :tags="state.tagPicker.tags"
               :assigned="state.tagPicker.assigned"
               :message-ids="state.tagPicker.messageIds"
+              :exclude-trashed="state.tagPicker.excludeTrashed"
               :can-manage="state.tagPicker.canManage"
               @changed="actions.refreshTagAssignments"
             />
@@ -131,7 +132,7 @@ type ThreadActionDockState = {
   isMarkingThreadUnseen: boolean
   isMovingOpenThread: boolean
   move: { visible: boolean, options: { value: MailboxFolder, label: string }[], open: boolean }
-  tagPicker: { tags: WorkspaceTag[], assigned: WorkspaceTag[], messageIds: string[], canManage: boolean } | null
+  tagPicker: { tags: WorkspaceTag[], assigned: WorkspaceTag[], messageIds: string[], canManage: boolean, excludeTrashed: boolean } | null
   isSavingScreenerAction: boolean
   isSavingSetAside: boolean
   isSavingReplyLater: boolean

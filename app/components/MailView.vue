@@ -152,7 +152,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.2" /><circle cx="18" cy="18" r="2.2" /><circle cx="18" cy="6" r="2.2" /><path d="M8.2 6h3a4 4 0 0 1 4 4v5.8M8.2 6H10a5 5 0 0 1 5 5" /></svg>
             </button>
           </NTooltip>
-          <ThreadTagPicker v-if="canAssignTags" :tags="workspaceTags" :assigned="selectedThreadTags" :message-ids="selectedThreadMessageIds" @changed="refreshTagAssignments" />
+          <ThreadTagPicker v-if="canAssignTags" :tags="workspaceTags" :assigned="selectedThreadTags" :message-ids="selectedThreadMessageIds" :exclude-trashed="isFilteredView" @changed="refreshTagAssignments" />
           <button type="button" class="thread-selection-cancel" :disabled="isApplyingBulkAction" @click="clearThreadSelection">{{ $t('bulk.cancel') }}</button>
         </div>
       </Transition>
@@ -979,7 +979,9 @@ const selectedThreadIds = computed(() => activeFolder.value === 'The Feed'
       .map(message => message.threadId))]
   : [...selectedItemIds.value])
 const selectedThreads = computed(() => selectableThreads.value.filter(thread => selectedThreadIds.value.includes(thread.id)))
-const selectedThreadMessageIds = computed(() => [...new Set(selectedThreads.value.flatMap(thread => thread.messages.map(message => message.id)))])
+const selectedThreadMessageIds = computed(() => [...new Set(selectedThreads.value.flatMap(thread => thread.messages
+  .filter(message => !isFilteredView.value || message.folder !== 'Trash')
+  .map(message => message.id)))])
 const selectedThreadTags = computed(() => {
   if (!selectedThreads.value.length) return []
   const commonIds = new Set(selectedThreads.value[0]!.tags.map(tag => tag.id))
@@ -1145,6 +1147,8 @@ const {
 const selectedThreadParticipants = computed(() => selectedThread.value ? threadParticipants(selectedThread.value) : [])
 const selectedMessage = computed(() => selectedThread.value?.latest)
 const chronologicalMessages = computed(() => [...(selectedThread.value?.messages ?? [])].sort((a, b) => a.timestamp.localeCompare(b.timestamp)))
+const activeSelectedThreadMessages = computed(() => (selectedThread.value?.messages ?? [])
+  .filter(message => !isFilteredView.value || message.folder !== 'Trash'))
 const threadSubjectEditor = useMailThreadSubject({
   selectedThread,
   chronologicalMessages,
@@ -1245,12 +1249,13 @@ const threadActionDockState = computed(() => ({
     options: bulkMoveOptions.value,
     open: threadMoveMenuOpen.value,
   },
-  tagPicker: canAssignTags.value && selectedThread.value
+  tagPicker: canAssignTags.value && selectedThread.value && activeSelectedThreadMessages.value.length
     ? {
         tags: workspaceTags.value,
-        assigned: selectedThread.value.tags,
-        messageIds: selectedThread.value.messages.map(message => message.id),
+        assigned: uniqueTags(activeSelectedThreadMessages.value.flatMap(message => message.tags)),
+        messageIds: activeSelectedThreadMessages.value.map(message => message.id),
         canManage: canManageTags.value,
+        excludeTrashed: isFilteredView.value,
       }
     : null,
   isSavingScreenerAction: isSavingScreenerAction.value,

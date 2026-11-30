@@ -360,6 +360,7 @@
     "markingUnseen": "Marking…",
     "markedUnseen": "The thread is marked as unread.",
     "alreadyUnseen": "The thread is already unread.",
+    "noActiveMessages": "This thread has no active messages to mark as unread.",
     "markUnseenError": "The thread could not be marked as unread.",
     "undoMarkUnseen": "Undo",
     "undoingMarkUnseen": "Undoing…",

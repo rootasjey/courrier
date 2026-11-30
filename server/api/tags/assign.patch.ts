@@ -2,7 +2,7 @@ import { getAccountDb, getWorkspaceUserFromContext, workspaceMessageScope } from
 
 export default defineEventHandler(async (event) => {
   const user = getWorkspaceUserFromContext(event)
-  const body = await readBody<{ tagId?: unknown, messageIds?: unknown, enabled?: unknown }>(event)
+  const body = await readBody<{ tagId?: unknown, messageIds?: unknown, enabled?: unknown, excludeTrashed?: unknown }>(event)
   const tagId = typeof body?.tagId === 'string' ? body.tagId : ''
   const messageIds = Array.isArray(body?.messageIds)
     ? [...new Set(body.messageIds.filter((id): id is string => typeof id === 'string' && id.length > 0))]
@@ -19,19 +19,23 @@ export default defineEventHandler(async (event) => {
 
   const placeholders = messageIds.map(() => '?').join(', ')
   const visible = await db.prepare(`
-    SELECT messages.id FROM messages
+    SELECT messages.id, messages.trashed_at FROM messages
     WHERE messages.id IN (${placeholders})
       AND ${workspaceMessageScope('messages', user.id)}
-  `).bind(...messageIds, user.activeWorkspaceId).all<{ id: string }>()
+  `).bind(...messageIds, user.activeWorkspaceId).all<{ id: string, trashed_at: string | null }>()
   if (visible.results.length !== messageIds.length) {
     throw createError({ statusCode: 404, statusMessage: 'Un ou plusieurs messages sont introuvables dans cet espace.' })
   }
+  const targetMessageIds = body.excludeTrashed === true
+    ? visible.results.filter(message => !message.trashed_at).map(message => message.id)
+    : messageIds
+  if (!targetMessageIds.length) return { tagId, messageCount: 0, enabled: body.enabled }
 
   const now = new Date().toISOString()
-  const statements = messageIds.map((messageId) => body.enabled
+  const statements = targetMessageIds.map((messageId) => body.enabled
     ? db.prepare(`INSERT OR IGNORE INTO message_tags (tag_id, message_id, assigned_by_user_id, assigned_at) VALUES (?, ?, ?, ?)`)
       .bind(tagId, messageId, user.id, now)
     : db.prepare('DELETE FROM message_tags WHERE tag_id = ? AND message_id = ?').bind(tagId, messageId))
   await db.batch(statements)
-  return { tagId, messageCount: messageIds.length, enabled: body.enabled }
+  return { tagId, messageCount: targetMessageIds.length, enabled: body.enabled }
 })

@@ -3,7 +3,7 @@ import type { MailboxFolder } from '~/types/mail'
 import { mailboxByName, type MailboxKey } from '~/utils/mailbox-routing'
 
 type BulkAction = 'mark-seen' | 'mark-unseen' | 'reply-later' | 'set-aside' | 'move' | 'trash'
-type ActionMessage = { id: string, isRead: boolean }
+type ActionMessage = { id: string, isRead: boolean, folder?: string }
 type ActionThread = { id: string, messages: ActionMessage[] }
 
 type MailThreadActionOptions = {
@@ -205,9 +205,15 @@ export function useMailThreadActions(options: MailThreadActionOptions) {
     isMarkingThreadUnseen.value = true
     threadActionError.value = ''
     threadActionFeedback.value = ''
-    const unreadMessages = messages.filter(message => message.isRead)
+    const activeMessages = options.isFilteredView.value
+      ? messages.filter(message => message.folder !== 'Trash'
+        && ['Imbox', 'The Feed', 'Paper Trail'].includes(message.folder ?? ''))
+      : messages
+    const unreadMessages = activeMessages.filter(message => message.isRead)
     if (!unreadMessages.length) {
-      threadActionFeedback.value = $t('messageActions.alreadyUnseen')
+      threadActionFeedback.value = activeMessages.length
+        ? $t('messageActions.alreadyUnseen')
+        : $t('messageActions.noActiveMessages')
       isMarkingThreadUnseen.value = false
       return
     }

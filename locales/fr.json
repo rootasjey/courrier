@@ -360,6 +360,7 @@
     "markingUnseen": "Marquage…",
     "markedUnseen": "Le fil est marqué comme non lu.",
     "alreadyUnseen": "Le fil est déjà non lu.",
+    "noActiveMessages": "Aucun message actif de ce fil ne peut être marqué comme non lu.",
     "markUnseenError": "Le fil n’a pas pu être marqué comme non lu.",
     "undoMarkUnseen": "Annuler",
     "undoingMarkUnseen": "Annulation…",
