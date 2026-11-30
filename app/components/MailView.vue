@@ -65,6 +65,7 @@
           {{ $t('mail.mailboxFilterLoadError') }}
           <button type="button" @click="refreshAccessibleMailboxes()">{{ $t('mail.retry') }}</button>
         </p>
+        <p v-if="isFilteredView" class="filter-action-scope" role="note">{{ $t('mail.filteredActionScope') }}</p>
         <p v-if="activeFolder === 'Screener'" class="screener-intro">{{ $t('mail.screenerIntro') }}</p>
       </header>
 
@@ -146,7 +147,7 @@
               <span class="thread-selection-delete-icon i-icon-park-outline-delete-themes" aria-hidden="true" />
             </button>
           </NTooltip>
-          <NTooltip v-if="selectedThreadIds.length > 1" :content="$t(isMergingThreads ? 'mail.merging' : 'bulk.merge')" :una="{ tooltipContent: 'compose-tooltip-content z-[120]' }">
+          <NTooltip v-if="!isFilteredView && selectedThreadIds.length > 1" :content="$t(isMergingThreads ? 'mail.merging' : 'bulk.merge')" :una="{ tooltipContent: 'compose-tooltip-content z-[120]' }">
             <button type="button" class="thread-selection-action" :aria-label="$t(isMergingThreads ? 'mail.merging' : 'bulk.merge')" :disabled="isApplyingBulkAction || isMergingThreads" @click="mergeDialogOpen = true">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.2" /><circle cx="18" cy="18" r="2.2" /><circle cx="18" cy="6" r="2.2" /><path d="M8.2 6h3a4 4 0 0 1 4 4v5.8M8.2 6H10a5 5 0 0 1 5 5" /></svg>
             </button>
@@ -342,6 +343,7 @@
             {{ $t(isShowingFullThread ? 'mail.showMatchingMessages' : 'mail.showFullThread') }}
           </button>
         </div>
+        <p v-if="isFilteredView" class="filter-action-scope" role="note">{{ $t('mail.filteredActionScope') }}</p>
         <div v-if="isEditingThreadSubject" class="thread-subject-editor">
           <form @submit.prevent="saveThreadSubject">
             <input
@@ -395,7 +397,7 @@
         @touchend.passive="isReadingTogether && !isFeedReader ? finishFeedTouch($event) : undefined"
         @touchcancel="isReadingTogether && !isFeedReader ? feedTouchOrigin = null : undefined"
       >
-        <div v-if="!isFeedReader && selectedThread?.manualMergeIds.length" class="merged-thread-control">
+        <div v-if="!isFilteredView && !isFeedReader && selectedThread?.manualMergeIds.length" class="merged-thread-control">
           <span>{{ $t('mail.mergedConversationNote') }}</span>
           <button type="button" class="thread-split-button" :disabled="isSplittingThread" @click="splitDialogOpen = true">
             {{ isSplittingThread ? $t('mail.splitting') : $t('mail.splitThreads') }}
@@ -607,6 +609,7 @@ const activeFolder = computed(() => mailboxFromPath(route.path))
 const selectedTagId = computed(() => typeof route.query.tag === 'string' ? route.query.tag : '')
 const selectedRecipientAddress = computed(() => typeof route.query.recipient === 'string' ? route.query.recipient.trim().toLocaleLowerCase('en-US') : '')
 const selectedMailboxScope = computed(() => typeof route.query.mailboxScope === 'string' ? route.query.mailboxScope : '')
+const isFilteredView = computed(() => Boolean(selectedRecipientAddress.value || selectedMailboxScope.value))
 const searchExceedsLimit = computed(() => search.value.trim().length > 200)
 const search = computed({
   get: () => typeof route.query.q === 'string' ? route.query.q : '',
@@ -1099,6 +1102,11 @@ const mailThreadActions = useMailThreadActions({
   activeFolder,
   selectedThread,
   selectedThreadIds,
+  isFilteredView,
+  fullThread: isShowingFullThread,
+  messageIdsForThreads: threadIds => [...new Set(selectableThreads.value
+    .filter(thread => threadIds.includes(thread.id))
+    .flatMap(thread => thread.messages.map(message => message.id)))],
   clearThreadSelection,
   keyboardCursorId: keyboardSelectionThreadId,
   refreshMessages,
@@ -1249,6 +1257,7 @@ const threadActionDockState = computed(() => ({
   isSavingSetAside: isSavingSetAside.value,
   isSavingReplyLater: isSavingReplyLater.value,
   hasManualMerges: Boolean(selectedThread.value?.manualMergeIds.length),
+  showClassification: !isFilteredView.value,
   showTrash: ['Imbox', 'The Feed', 'Paper Trail', 'Reply Later', 'Set Aside'].includes(activeFolder.value),
   isTrashingThread: isTrashingThread.value,
 }))
@@ -1878,6 +1887,12 @@ async function setAsideThread(isSetAside: boolean) {
   const message = activeThreadMessage.value || selectedMessage.value
   if (!message || isSavingSetAside.value) return
 
+  if (isFilteredView.value && selectedThread.value) {
+    const saved = await applyBulkAction('set-aside', { enabled: isSetAside }, [selectedThread.value.id], false, selectedThread.value.messages.map(item => item.id))
+    if (saved) void router.push(mailboxPath(isSetAside ? 'Set Aside' : 'Imbox'))
+    return
+  }
+
   isSavingSetAside.value = true
   classificationActionError.value = ''
   try {
@@ -1905,6 +1920,12 @@ async function setAsideThread(isSetAside: boolean) {
 async function setReplyLater(isReplyLater: boolean) {
   const message = activeThreadMessage.value || selectedMessage.value
   if (!message || isSavingReplyLater.value) return
+
+  if (isFilteredView.value && selectedThread.value) {
+    const saved = await applyBulkAction('reply-later', { enabled: isReplyLater }, [selectedThread.value.id], false, selectedThread.value.messages.map(item => item.id))
+    if (saved) void router.push(mailboxPath(isReplyLater ? 'Reply Later' : activeFolder.value))
+    return
+  }
 
   isSavingReplyLater.value = true
   classificationActionError.value = ''

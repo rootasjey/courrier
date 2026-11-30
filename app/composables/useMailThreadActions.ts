@@ -10,6 +10,9 @@ type MailThreadActionOptions = {
   activeFolder: ComputedRef<MailboxKey>
   selectedThread: ComputedRef<ActionThread | undefined>
   selectedThreadIds: ComputedRef<string[]>
+  isFilteredView: ComputedRef<boolean>
+  fullThread: ComputedRef<boolean>
+  messageIdsForThreads: (threadIds: string[]) => string[]
   clearThreadSelection: () => void
   keyboardCursorId: Ref<string>
   refreshMessages: () => Promise<unknown>
@@ -46,8 +49,10 @@ export function useMailThreadActions(options: MailThreadActionOptions) {
     actionOptions: { enabled?: boolean, folder?: MailboxFolder } = {},
     targetThreadIds = options.selectedThreadIds.value,
     preserveKeyboardCursor = false,
-  ) {
-    if (!targetThreadIds.length || isApplyingBulkAction.value) return
+    targetMessageIds?: string[],
+  ): Promise<boolean> {
+    const messageIds = targetMessageIds ?? (options.isFilteredView.value ? options.messageIdsForThreads(targetThreadIds) : undefined)
+    if ((!targetThreadIds.length && !messageIds?.length) || (messageIds && !messageIds.length) || isApplyingBulkAction.value) return false
     isApplyingBulkAction.value = true
     bulkActionError.value = ''
     bulkActionFeedback.value = ''
@@ -55,7 +60,12 @@ export function useMailThreadActions(options: MailThreadActionOptions) {
     try {
       const result = await $fetch<{ affectedThreads: number, activityCount?: number }>('/api/threads/bulk-action', {
         method: 'PATCH',
-        body: { threadIds: targetThreadIds, source: options.activeFolder.value, action, ...actionOptions },
+        body: {
+          ...(messageIds ? { messageIds, fullThread: options.fullThread.value } : { threadIds: targetThreadIds }),
+          source: options.activeFolder.value,
+          action,
+          ...actionOptions,
+        },
       })
       if (action === 'trash') bulkTrashDialogOpen.value = false
       await options.refreshMessages()
@@ -65,18 +75,20 @@ export function useMailThreadActions(options: MailThreadActionOptions) {
       const count = result.affectedThreads
       const plural = count === 1 ? 'One' : 'Many'
       if (result.activityCount) options.activityRefreshRevision.value += 1
-      if (action === 'mark-unseen') return
+      if (action === 'mark-unseen') return true
 
       const key = action === 'mark-seen' ? `bulk.markSeenDone${plural}`
         : action === 'reply-later' ? actionOptions.enabled ? `bulk.replyLaterDone${plural}` : `bulk.replyLaterRemoved${plural}`
           : action === 'set-aside' ? actionOptions.enabled ? `bulk.setAsideDone${plural}` : `bulk.setAsideRemoved${plural}`
             : action === 'move' ? `bulk.moveDone${plural}` : `bulk.trashDone${plural}`
       bulkActionFeedback.value = $t(key, { count, folder: mailboxByName(actionOptions.folder ?? 'Imbox').label })
+      return true
     } catch (error) {
       const data = error && typeof error === 'object' && 'data' in error ? error.data : null
       bulkActionError.value = data && typeof data === 'object' && 'statusMessage' in data
         ? String(data.statusMessage)
         : $t('bulk.error')
+      return false
     } finally {
       isApplyingBulkAction.value = false
     }
@@ -92,7 +104,9 @@ export function useMailThreadActions(options: MailThreadActionOptions) {
     try {
       await $fetch('/api/threads/bulk-action', {
         method: 'PATCH',
-        body: { threadIds: [thread.id], source, action: 'trash' },
+        body: options.isFilteredView.value
+          ? { messageIds: thread.messages.map(message => message.id), fullThread: options.fullThread.value, source, action: 'trash' }
+          : { threadIds: [thread.id], source, action: 'trash' },
       })
       threadTrashDialogOpen.value = false
       bulkActionFeedback.value = $t('messageActions.trashDone')
@@ -121,7 +135,9 @@ export function useMailThreadActions(options: MailThreadActionOptions) {
     try {
       await $fetch('/api/threads/bulk-action', {
         method: 'PATCH',
-        body: { threadIds: [thread.id], source, action: 'move', folder: destination.value },
+        body: options.isFilteredView.value
+          ? { messageIds: thread.messages.map(message => message.id), fullThread: options.fullThread.value, source, action: 'move', folder: destination.value }
+          : { threadIds: [thread.id], source, action: 'move', folder: destination.value },
       })
       await options.refreshMessages()
       await options.navigateToMailbox(destination.value)
@@ -198,11 +214,24 @@ export function useMailThreadActions(options: MailThreadActionOptions) {
 
     unreadMessages.forEach(message => options.setMessageRead(message, false))
     try {
-      const result = await $fetch<{ activityId?: string, alreadyUnseen?: boolean }>(
-        `/api/threads/${encodeURIComponent(options.selectedThread.value!.id)}/mark-unseen`,
-        { method: 'POST' },
-      )
-      if (result.activityId) options.activityRefreshRevision.value += 1
+      if (options.isFilteredView.value) {
+        await $fetch('/api/threads/bulk-action', {
+          method: 'PATCH',
+          body: {
+            messageIds: unreadMessages.map(message => message.id),
+            fullThread: options.fullThread.value,
+            source: options.activeFolder.value,
+            action: 'mark-unseen',
+          },
+        })
+        options.activityRefreshRevision.value += 1
+      } else {
+        const result = await $fetch<{ activityId?: string, alreadyUnseen?: boolean }>(
+          `/api/threads/${encodeURIComponent(options.selectedThread.value!.id)}/mark-unseen`,
+          { method: 'POST' },
+        )
+        if (result.activityId) options.activityRefreshRevision.value += 1
+      }
       options.closeMessage()
     } catch {
       unreadMessages.forEach(message => options.setMessageRead(message, true))

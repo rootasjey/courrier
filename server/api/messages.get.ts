@@ -104,8 +104,8 @@ export default defineEventHandler(async (event) => {
   const results = messageResult.results
   const { threadIds, manualMergeIds } = getThreadGrouping(results, mergeResult.results)
   const conversationGrouping = getThreadGrouping(
-    results.map(message => ({ ...message, folder: '__all_accessible_messages__' })),
-    mergeResult.results.map(merge => ({ ...merge, folder: '__all_accessible_messages__' })),
+    results.map(message => ({ ...message, mailbox_domain: '__all_accessible_domains__', folder: '__all_accessible_messages__' })),
+    mergeResult.results.map(merge => ({ ...merge, mailbox_domain: '__all_accessible_domains__', folder: '__all_accessible_messages__' })),
   )
   const threadRouteIds = new Map<string, string>()
   const messagesById = new Map(results.map(message => [message.id, message]))

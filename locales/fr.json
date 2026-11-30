@@ -485,6 +485,7 @@
     "mailboxFilterLoadError": "Les choix de boîte n’ont pas pu être chargés. Le filtre actuel reste appliqué.",
     "showFullThread": "Afficher le fil complet",
     "showMatchingMessages": "Afficher les messages correspondants",
+    "filteredActionScope": "Les actions s’appliquent uniquement aux messages visibles dans cette vue.",
     "backToInbox": "Retour à l’inbox",
     "attachmentTotalSize": "{size} au total",
     "attachmentPreview": "Aperçu de {filename}",

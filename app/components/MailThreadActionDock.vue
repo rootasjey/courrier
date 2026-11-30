@@ -82,7 +82,7 @@
                 <span class="i-tabler-eggs" aria-hidden="true" />
                 <span>{{ $t(state.isSavingSetAside ? 'mail.setAsideSaving' : 'bulk.setAside') }}</span><kbd>A</kbd>
               </button>
-              <button v-else-if="state.folder !== 'Reply Later'" class="thread-action-menu-item" type="button" @click="openClassification">
+              <button v-else-if="state.showClassification && state.folder !== 'Reply Later'" class="thread-action-menu-item" type="button" @click="openClassification">
                 <span class="i-tabler-mailbox" aria-hidden="true" />
                 <span>{{ $t(state.hasManualMerges ? 'mail.classify' : 'mail.move') }}</span>
               </button>
@@ -136,6 +136,7 @@ type ThreadActionDockState = {
   isSavingSetAside: boolean
   isSavingReplyLater: boolean
   hasManualMerges: boolean
+  showClassification: boolean
   showTrash: boolean
   isTrashingThread: boolean
 }
