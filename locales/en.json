@@ -485,7 +485,7 @@
     "mailboxFilterLoadError": "Mailbox choices could not be loaded. The current filter remains applied.",
     "showFullThread": "Show full thread",
     "showMatchingMessages": "Show matching messages",
-    "filteredActionScope": "Actions apply only to messages visible in this view.",
+    "filteredActionScope": "Actions apply to visible, active messages in this view. Items already in Trash remain unchanged.",
     "backToInbox": "Back to Inbox",
     "attachmentTotalSize": "{size} total",
     "attachmentPreview": "Preview of {filename}",

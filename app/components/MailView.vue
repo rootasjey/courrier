@@ -1872,7 +1872,9 @@ function handleThreadAvatarClick(threadId: string, event: MouseEvent) {
 
 function setMessageRead(message: Pick<InboxMessage, 'id' | 'isRead'>, isRead: boolean) {
   message.isRead = isRead
-  // useFetch keeps a shallow array in this page, so replace it to refresh computed thread counts.
+  // Full-thread views contain copies; update the source row too so list counts stay in sync.
+  const sourceMessage = inboxMessages.value?.find(item => item.id === message.id)
+  if (sourceMessage) sourceMessage.isRead = isRead
   inboxMessages.value = [...(inboxMessages.value ?? [])]
 }
 

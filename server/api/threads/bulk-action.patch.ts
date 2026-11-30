@@ -48,6 +48,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Le nouvel état de la conversation est invalide.' })
   }
 
+  const selectedIds = [...new Set(targetIds as string[])]
   const [messagesResult, mergesResult] = await Promise.all([
     bindings.DB.prepare(`
       SELECT messages.id, messages.message_id, messages.mailbox_domain, messages.folder,
@@ -61,9 +62,13 @@ export default defineEventHandler(async (event) => {
         AND lower(mailboxes.address) = lower(trim(
           CASE WHEN messages.is_outgoing = 1 THEN messages.envelope_from ELSE messages.envelope_to END
         ))
-      WHERE folder IN ('Imbox', 'The Feed', 'Paper Trail') AND trashed_at IS NULL
+      WHERE ${explicitMessageScope
+        ? 'messages.id IN (SELECT value FROM json_each(?))'
+        : "folder IN ('Imbox', 'The Feed', 'Paper Trail') AND messages.trashed_at IS NULL"}
         AND ${workspaceMessageScope('messages', user.id)}
-    `).bind(user.activeWorkspaceId, user.activeWorkspaceId).all<BulkMessage>(),
+    `).bind(...(explicitMessageScope
+      ? [user.activeWorkspaceId, JSON.stringify(selectedIds), user.activeWorkspaceId]
+      : [user.activeWorkspaceId, user.activeWorkspaceId])).all<BulkMessage>(),
     bindings.DB.prepare(`
       SELECT thread_merge_members.merge_id, thread_merges.mailbox_domain,
         thread_merges.folder, thread_merge_members.root_message_id
@@ -75,14 +80,19 @@ export default defineEventHandler(async (event) => {
 
   const messages = messagesResult.results
   const grouping = getThreadGrouping(messages, mergesResult.results)
-  const selectedIds = [...new Set(targetIds as string[])]
   const selectedMessages = selectedIds.map(id => messages.find(message => message.id === id))
   if (selectedMessages.some(message => !message)) {
     throw createError({ statusCode: 404, statusMessage: 'Une conversation sélectionnée n’est plus disponible.' })
   }
+  const actionableSelectedMessages = explicitMessageScope
+    ? (selectedMessages as BulkMessage[]).filter(message => !message.trashed_at && ['Imbox', 'The Feed', 'Paper Trail'].includes(message.folder))
+    : selectedMessages as BulkMessage[]
+  if (explicitMessageScope && actionableSelectedMessages.length === 0) {
+    return { action, affectedThreads: 0, affectedMessages: 0, activityBatchId: null, activityCount: 0 }
+  }
 
   const threadRoots = new Set<string>()
-  for (const message of selectedMessages as BulkMessage[]) {
+  for (const message of actionableSelectedMessages) {
     const isInSource = source === 'Reply Later'
       ? message.is_reply_later === 1
       : source === 'Set Aside'
@@ -97,7 +107,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const affectedMessages = explicitMessageScope
-    ? selectedMessages as BulkMessage[]
+    ? actionableSelectedMessages
     : messages.filter(message => threadRoots.has(grouping.threadIds.get(message.id) || ''))
   if (!affectedMessages.length) throw createError({ statusCode: 404, statusMessage: 'Aucune conversation sélectionnée n’est disponible.' })
   const affectedIds = affectedMessages.map(message => message.id)
