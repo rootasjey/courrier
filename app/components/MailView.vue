@@ -154,45 +154,8 @@
         </button>
       </div>
 
-      <section v-else-if="isGlobalSearch" class="search-results" :aria-label="$t('mail.searchResults')">
-        <p class="search-results-summary" aria-live="polite">
-          <span v-if="searchLoading">{{ $t('mail.searching') }}</span>
-          <span v-else>{{ $t(searchTotal === 1 ? 'mail.searchSummaryOne' : 'mail.searchSummaryMany', { messages: searchTotal, threads: globalSearchThreads.length }) }}</span>
-        </p>
-        <p v-if="searchExceedsLimit" class="search-limit-notice" role="status">
-          <svg viewBox="0 0 20 20" aria-hidden="true">
-            <path d="M8.8 3.3a1.4 1.4 0 0 1 2.4 0l6.1 10.6a1.4 1.4 0 0 1-1.2 2.1H3.9a1.4 1.4 0 0 1-1.2-2.1z" />
-            <path d="M10 7v4" />
-            <circle cx="10" cy="13.7" r=".6" fill="currentColor" stroke="none" />
-          </svg>
-          <span>{{ $t('mail.searchLimit') }}</span>
-        </p>
-        <p v-if="searchError" class="search-error" role="alert">{{ searchError }}</p>
-        <p v-else-if="searchLoading && !globalSearchThreads.length" class="search-empty">{{ $t('mail.searchingMessages') }}</p>
-        <p v-else-if="!globalSearchThreads.length" class="search-empty">{{ $t('mail.searchNoResults', { query: search.trim() }) }}</p>
-        <div v-else class="thread-list search-result-list" role="list">
-          <div v-for="thread in globalSearchThreads" :key="thread.id" role="listitem">
-            <button class="thread-row search-result-row" type="button" @click="openMessage(thread.latest)">
-                <span class="thread-avatar-wrap" :class="{ 'is-merged': thread.manualMergeIds.length }" :title="thread.manualMergeIds.length ? $t('mail.mergedThreadSuffix') : undefined">
-                <MailSenderAvatar :initials="thread.latest.initials" :color="thread.latest.color" v-bind="threadAvatarFor(thread.latest)" />
-                <span v-if="thread.manualMergeIds.length" class="merged-avatar-mark" aria-hidden="true" />
-              </span>
-              <span class="thread-content">
-                <span class="thread-subject">{{ thread.subject }}</span>
-                <span class="thread-preview"><span class="search-folder-label">{{ mailboxByName(thread.latest.folder).label }}</span><span aria-hidden="true"> · </span><span class="thread-sender-badge">{{ thread.latest.sender }}</span><span aria-hidden="true"> · </span>{{ thread.snippet || thread.latest.preview }}</span>
-              </span>
-              <span v-if="thread.messages.length > 1" class="thread-message-count">{{ thread.messages.length }}</span>
-              <time class="thread-date" :datetime="thread.latest.timestamp" :title="absoluteMailDate(thread.latest.timestamp)">{{ relativeMailDate(thread.latest.timestamp) }}</time>
-            </button>
-          </div>
-        </div>
-        <button v-if="searchHasMore" class="search-load-more" type="button" :disabled="searchLoading" @click="loadMoreSearchResults">
-          {{ searchLoading ? $t('mail.loading') : $t('mail.showMoreResults') }}
-        </button>
-      </section>
-
       <MailScreenerPanel
-        v-else-if="activeFolder === 'Screener'"
+        v-else-if="activeFolder === 'Screener' && !isGlobalSearch"
         :model="mailScreener"
         :folders="mailboxes"
         :absolute-mail-date="absoluteMailDate"
@@ -201,82 +164,41 @@
         :open-message="openMessage"
       />
 
-      <template v-else-if="activeFolder === 'Imbox' && visibleThreads.length">
-        <section v-if="newThreads.length" class="message-group message-group-new" aria-labelledby="new-messages-heading">
-          <header class="group-heading">
-            <h2 id="new-messages-heading">{{ $t('mail.newMessages') }}</h2>
-            <span class="group-heading-count">{{ newThreads.length }}</span>
-          </header>
-          <div class="thread-list thread-card-grid" role="list">
-            <MailThreadListRow
-              v-for="(thread, index) in newThreads"
-              :key="thread.id"
-              :stagger-index="index"
-              v-bind="threadListRowProps(thread, 'inbox')"
-              @select="handleThreadAvatarClick(thread.id, $event)"
-              @open="handleThreadRowClick(thread, $event)"
-            />
-          </div>
-        </section>
-
-        <section v-if="previouslySeenThreads.length" class="message-group message-group-seen" aria-labelledby="seen-messages-heading">
-          <header class="group-heading">
-            <h2 id="seen-messages-heading">{{ $t('mail.previouslySeen') }}</h2>
-            <span class="group-heading-count">{{ previouslySeenThreads.length }}</span>
-          </header>
-          <div class="thread-list thread-card-grid" role="list">
-            <MailThreadListRow
-              v-for="(thread, index) in previouslySeenThreads"
-              :key="thread.id"
-              :stagger-index="index"
-              v-bind="threadListRowProps(thread, 'inbox')"
-              @select="handleThreadAvatarClick(thread.id, $event)"
-              @open="handleThreadRowClick(thread, $event)"
-            />
-          </div>
-        </section>
-      </template>
-
-      <div v-else-if="activeFolder === 'The Feed' && visibleFeedEditions.length" class="thread-list other-folder-list feed-edition-list" role="list">
-        <MailFeedEditionRow
-          v-for="message in visibleFeedEditions"
-          :key="message.id"
-          :message="message"
-          :selection="{
-            canSelect: canSelectThreads,
-            active: threadSelectionMode,
-            selected: selectedItemIds.includes(message.id),
-            keyboardCursor: keyboardSelectionThreadId === message.id,
-          }"
-          :avatar-for="threadAvatarFor"
-          :relative-date="relativeMailDate"
-          :absolute-date="absoluteMailDate"
-          @select="handleThreadAvatarClick(message.id, $event)"
-          @open="handleFeedEditionOpen(message, $event)"
-        >
-        </MailFeedEditionRow>
-      </div>
-
-      <div v-else-if="activeFolder !== 'Screener' && visibleThreads.length" class="thread-list other-folder-list" :class="{ 'thread-card-grid': activeFolder === 'Paper Trail' }" role="list">
-        <MailThreadListRow
-          v-for="thread in visibleThreads"
-          :key="thread.id"
-          v-bind="threadListRowProps(thread, activeFolder === 'Paper Trail' ? 'paper' : 'other-folder')"
-          @select="handleThreadAvatarClick(thread.id, $event)"
-          @open="handleThreadRowClick(thread, $event)"
-          @restore="restoreTrashedMessage(thread.latest)"
-        />
-      </div>
-
-      <div v-else class="empty-list">
-        <svg class="empty-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="14" cy="14" r="8.5" /><path d="m20 20 6 6" /></svg>
-        <strong>{{ $t(activeFolder === 'Screener' ? 'mail.emptyScreenerTitle' : activeFolder === 'Trash' ? 'mail.emptyTrashTitle' : activeFolder === 'Set Aside' ? 'mail.emptySetAsideTitle' : activeFolder === 'Reply Later' ? 'mail.emptyReplyLaterTitle' : 'mail.emptyFolderTitle') }}</strong>
-        <span>{{ $t(search ? 'mail.emptySearchHint' : activeFolder === 'Screener' ? 'mail.emptyScreenerHint' : activeFolder === 'Trash' ? 'mail.emptyTrashHint' : activeFolder === 'Set Aside' ? 'mail.emptySetAsideHint' : activeFolder === 'Reply Later' ? 'mail.emptyReplyLaterHint' : 'mail.emptyFolderHint') }}</span>
-        <button v-if="isDevelopment && activeFolder === 'Imbox' && !search" class="fixture-button" type="button" :disabled="isImportingFixture" @click="importFixture">
-          {{ isImportingFixture ? $t('mail.importFixture') : $t('mail.loadFixture') }}
-        </button>
-        <span v-if="fixtureError" class="fixture-error" role="alert">{{ fixtureError }}</span>
-      </div>
+      <MailListPresentation
+        v-else
+        :active-folder="activeFolder"
+        :is-global-search="isGlobalSearch"
+        :search-query="search"
+        :search-loading="searchLoading"
+        :search-total="searchTotal"
+        :search-exceeds-limit="searchExceedsLimit"
+        :search-error="searchError"
+        :search-has-more="searchHasMore"
+        :global-search-threads="globalSearchThreads"
+        :new-threads="newThreads"
+        :previously-seen-threads="previouslySeenThreads"
+        :visible-threads="visibleThreads"
+        :visible-feed-editions="visibleFeedEditions"
+        :can-select-threads="canSelectThreads"
+        :thread-selection-mode="threadSelectionMode"
+        :selected-item-ids="selectedItemIds"
+        :keyboard-selection-thread-id="keyboardSelectionThreadId"
+        :is-development="isDevelopment"
+        :is-importing-fixture="isImportingFixture"
+        :fixture-error="fixtureError"
+        :thread-list-row-props="threadListRowProps"
+        :thread-avatar-for="threadAvatarFor"
+        :relative-mail-date="relativeMailDate"
+        :absolute-mail-date="absoluteMailDate"
+        :folder-label="folder => mailboxByName(folder).label"
+        @activate-search-result="openMessage($event)"
+        @activate-thread="handleThreadRowClick($event.thread, $event.event)"
+        @activate-feed-edition="handleFeedEditionOpen($event.message, $event.event)"
+        @select-item="handleThreadAvatarClick($event.id, $event.event)"
+        @restore-message="restoreTrashedMessage($event)"
+        @load-more-search-results="loadMoreSearchResults"
+        @import-fixture="importFixture"
+      />
 
       <MailThreadStack
         v-if="showSetAsideStack"
@@ -483,8 +405,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent } from 'vue'
 import MailThreadMessageCard from '~/components/MailThreadMessageCard.vue'
-import MailThreadListRow from '~/components/MailThreadListRow.vue'
-import MailFeedEditionRow from '~/components/MailFeedEditionRow.vue'
+import MailListPresentation from '~/components/MailListPresentation.vue'
 import MailThreadStack from '~/components/MailThreadStack.vue'
 import MailThreadMessageNavigation from '~/components/MailThreadMessageNavigation.vue'
 import MailViewDialogs from '~/components/MailViewDialogs.vue'
