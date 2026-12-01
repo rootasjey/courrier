@@ -880,7 +880,7 @@
       "passwordMismatch": "The two passwords do not match.",
       "submit": "Save password",
       "saving": "Saving…",
-      "resetSuccess": "Password updated. You can now sign in with your new password.",
+      "resetSuccess": "You can now sign in with your new password.",
       "invalidLink": "This password reset link is invalid or expired. Request a new one.",
       "unavailable": "Account recovery is temporarily unavailable. Please try again."
     },

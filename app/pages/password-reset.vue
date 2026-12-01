@@ -113,7 +113,7 @@ const resetSuccess = ref(false)
 const invalidLink = ref(false)
 const errorMessage = ref('')
 const successAnnouncement = computed(() => resetSuccess.value
-  ? $t('account.passwordReset.resetSuccess')
+  ? `${$t('account.passwordReset.successTitle')} ${$t('account.passwordReset.resetSuccess')}`
   : '')
 const pageTitle = computed(() => resetSuccess.value
   ? $t('account.passwordReset.successTitle')
