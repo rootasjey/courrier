@@ -873,6 +873,7 @@
       "requestSent": "Si un compte actif correspond à cette adresse, un e-mail de réinitialisation va être envoyé.",
       "requestAgain": "Essayer une autre adresse",
       "resetTitle": "Choisis un nouveau mot de passe.",
+      "successTitle": "Mot de passe mis à jour.",
       "newPassword": "Nouveau mot de passe",
       "passwordPlaceholder": "16 caractères minimum",
       "confirmPassword": "Confirme le mot de passe",
@@ -881,7 +882,7 @@
       "passwordMismatch": "Les deux mots de passe ne correspondent pas.",
       "submit": "Enregistrer le mot de passe",
       "saving": "Enregistrement…",
-      "resetSuccess": "Mot de passe mis à jour. Connecte-toi avec ton nouveau mot de passe.",
+      "resetSuccess": "Tu peux maintenant te connecter avec ton nouveau mot de passe.",
       "invalidLink": "Ce lien de réinitialisation est invalide ou expiré. Demande-en un nouveau.",
       "unavailable": "La récupération de compte est temporairement indisponible. Réessaie."
     },
