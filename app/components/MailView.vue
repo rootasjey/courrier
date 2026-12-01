@@ -536,6 +536,7 @@ import { useMailKeyboardShortcuts } from '~/composables/useMailKeyboardShortcuts
 import { useScreenerKeyboardShortcuts } from '~/composables/useScreenerKeyboardShortcuts'
 import type { MailboxFolder, StoredFolder, WorkspaceTag } from '~/types/mail'
 import { mailboxByName, mailboxFromPath, mailboxPath, mailboxes, senderPath, threadIdFromPath, threadPath, type MailboxKey } from '~/utils/mailbox-routing'
+import { buildInboxReturnQuery, buildThreadRouteQuery } from '~/utils/mail-filter-routing'
 
 const OutgoingComposer = defineAsyncComponent(() => import('~/components/OutgoingComposer.vue'))
 const MAX_READ_TOGETHER_ITEMS = 50
@@ -1705,7 +1706,7 @@ function openOrFollowStackCard(isExpanded: boolean, stack: 'set-aside' | 'reply-
     const folder = stack === 'set-aside' ? 'Set Aside' : 'Reply Later'
     void router.push({
       path: threadPath(folder, thread.id),
-      query: { ...route.query, returnToInbox: '1', message: thread.latest.id },
+      query: buildThreadRouteQuery(route.query, thread.latest.id, { returnToInbox: true }),
     })
     return
   }
@@ -1789,11 +1790,7 @@ function openMessage(message: InboxMessage, mailbox: Folder = message.folder, re
   resetThreadPresentation(message.id)
   const routeTarget = {
     path: threadPath(mailbox, message.threadId),
-    query: {
-      ...route.query,
-      ...(readTogetherIds ? { readTogether: readTogetherIds } : {}),
-      message: message.id,
-    },
+    query: buildThreadRouteQuery(route.query, message.id, { readTogetherIds }),
   }
   void (replaceHistory ? router.replace(routeTarget) : router.push(routeTarget))
 
@@ -2021,11 +2018,7 @@ function closeMessage() {
   }
 
   openedFromList.value = false
-  const query = { ...route.query }
-  delete query.message
-  delete query.readTogether
-  delete query.fullThread
-  delete query.returnToInbox
+  const query = buildInboxReturnQuery(route.query)
   void router.replace({ path: mailboxPath(returnToInbox ? 'Imbox' : activeFolder.value), query })
 }
 
