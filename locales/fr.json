@@ -880,7 +880,7 @@
       "passwordMismatch": "Les deux mots de passe ne correspondent pas.",
       "submit": "Enregistrer le mot de passe",
       "saving": "Enregistrement…",
-      "resetSuccess": "Tu peux maintenant te connecter avec ton nouveau mot de passe.",
+      "resetSuccess": "Mot de passe mis à jour. Tu peux maintenant te connecter avec ton nouveau mot de passe.",
       "invalidLink": "Ce lien de réinitialisation est invalide ou expiré. Demande-en un nouveau.",
       "unavailable": "La récupération de compte est temporairement indisponible. Réessaie."
     },
