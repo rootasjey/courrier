@@ -7,7 +7,6 @@
       </NuxtLink>
 
       <div class="login-copy">
-        <p class="login-kicker">{{ $t('account.passwordReset.kicker') }}</p>
         <h1 id="password-reset-title">{{ pageTitle }}</h1>
         <p v-if="!token" class="login-description">{{ $t('account.passwordReset.requestDescription') }}</p>
       </div>
@@ -79,7 +78,7 @@
 
       <div v-else-if="hydrated && resetSuccess" class="reset-status" role="status">
         <p>{{ $t('account.passwordReset.resetSuccess') }}</p>
-        <NuxtLink class="invitation-secondary invitation-link-button" to="/login">
+        <NuxtLink class="login-submit password-reset-success-link" to="/login">
           {{ $t('account.login.submit') }}
         </NuxtLink>
       </div>
@@ -91,33 +90,10 @@
         </NuxtLink>
       </div>
 
-      <p class="login-footnote">
+      <p v-if="!resetSuccess" class="login-footnote">
         <NuxtLink to="/login">{{ $t('account.login.submit') }}</NuxtLink>
       </p>
     </section>
-
-    <aside class="login-aside" aria-label="Courrier">
-      <div class="login-aside-header">
-        <BrandMark class="login-aside-mark" />
-        <span>{{ $t('account.login.asideLabel') }}</span>
-      </div>
-      <div class="letter-preview" aria-hidden="true">
-        <div class="letter-preview-top"><span /><span /><span /></div>
-        <div class="letter-preview-lines">
-          <span class="letter-preview-line is-short" />
-          <span class="letter-preview-line" />
-          <span class="letter-preview-line is-medium" />
-        </div>
-        <div class="letter-preview-envelope">
-          <span class="envelope-flap" />
-          <BrandMark class="envelope-mark" />
-        </div>
-      </div>
-      <div class="login-aside-copy">
-        <h2>{{ $t('account.login.asideTitle') }}</h2>
-        <p>{{ $t('account.login.asideDescription') }}</p>
-      </div>
-    </aside>
   </main>
 </template>
 
@@ -135,9 +111,11 @@ const requestSent = ref(false)
 const resetSuccess = ref(false)
 const invalidLink = ref(false)
 const errorMessage = ref('')
-const pageTitle = computed(() => token.value || resetSuccess.value
-  ? $t('account.passwordReset.resetTitle')
-  : $t('account.passwordReset.requestTitle'))
+const pageTitle = computed(() => resetSuccess.value
+  ? $t('account.passwordReset.successTitle')
+  : token.value
+    ? $t('account.passwordReset.resetTitle')
+    : $t('account.passwordReset.requestTitle'))
 
 useSeoMeta({
   title: () => `${$t('account.passwordReset.kicker')} — Courrier`,
