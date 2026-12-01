@@ -50,6 +50,7 @@ const props = defineProps<{
   tags: WorkspaceTag[]
   assigned: WorkspaceTag[]
   messageIds: string[]
+  excludeTrashed?: boolean
   canManage?: boolean
   disabled?: boolean
   wideTrigger?: boolean
@@ -113,7 +114,7 @@ async function toggle(tag: WorkspaceTag) {
   try {
     await $fetch('/api/tags/assign', {
       method: 'PATCH',
-      body: { tagId: tag.id, messageIds: props.messageIds, enabled: !assignedIds.value.has(tag.id) },
+      body: { tagId: tag.id, messageIds: props.messageIds, enabled: !assignedIds.value.has(tag.id), excludeTrashed: props.excludeTrashed },
     })
     emit('changed')
   } catch {

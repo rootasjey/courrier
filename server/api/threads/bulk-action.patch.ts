@@ -1,6 +1,6 @@
 import type { MailStorageBindings } from '../../utils/mail-store'
 import { getThreadGrouping, type ManualThreadMergeMember, type ThreadableMessage } from '../../utils/threading'
-import { getWorkspaceUserFromContext, requireWorkspacePermission, workspaceDomainScope } from '../../utils/account-auth'
+import { getWorkspaceUserFromContext, requireWorkspacePermission, workspaceDomainScope, workspaceMessageScope } from '../../utils/account-auth'
 
 type MailFolder = 'Imbox' | 'The Feed' | 'Paper Trail'
 type BulkMessage = ThreadableMessage & {
@@ -22,9 +22,11 @@ export default defineEventHandler(async (event) => {
   const bindings = event.context.cloudflare?.env as Pick<MailStorageBindings, 'DB'> | undefined
   if (!bindings?.DB) throw createError({ statusCode: 503, statusMessage: 'Le stockage des emails n’est pas prêt.' })
 
-  const body = await readBody<{ threadIds?: unknown, source?: unknown, action?: unknown, folder?: unknown, enabled?: unknown }>(event)
-  if (!Array.isArray(body?.threadIds) || !body.threadIds.length || body.threadIds.length > 100
-    || body.threadIds.some(id => typeof id !== 'string' || id.length > 300)) {
+  const body = await readBody<{ threadIds?: unknown, messageIds?: unknown, fullThread?: unknown, source?: unknown, action?: unknown, folder?: unknown, enabled?: unknown }>(event)
+  const explicitMessageScope = Array.isArray(body?.messageIds)
+  const targetIds = explicitMessageScope ? body.messageIds : body?.threadIds
+  if ((explicitMessageScope && body.threadIds !== undefined) || !Array.isArray(targetIds) || !targetIds.length || targetIds.length > 500
+    || targetIds.some(id => typeof id !== 'string' || id.length > 300)) {
     throw createError({ statusCode: 400, statusMessage: 'La sélection de conversations est invalide.' })
   }
   if (typeof body.source !== 'string' || !sources.has(body.source)) {
@@ -46,6 +48,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Le nouvel état de la conversation est invalide.' })
   }
 
+  const selectedIds = [...new Set(targetIds as string[])]
   const [messagesResult, mergesResult] = await Promise.all([
     bindings.DB.prepare(`
       SELECT messages.id, messages.message_id, messages.mailbox_domain, messages.folder,
@@ -59,9 +62,13 @@ export default defineEventHandler(async (event) => {
         AND lower(mailboxes.address) = lower(trim(
           CASE WHEN messages.is_outgoing = 1 THEN messages.envelope_from ELSE messages.envelope_to END
         ))
-      WHERE folder IN ('Imbox', 'The Feed', 'Paper Trail') AND trashed_at IS NULL
-        AND ${workspaceDomainScope('messages.mailbox_domain', user.id)}
-    `).bind(user.activeWorkspaceId, user.activeWorkspaceId).all<BulkMessage>(),
+      WHERE ${explicitMessageScope
+        ? 'messages.id IN (SELECT value FROM json_each(?))'
+        : "folder IN ('Imbox', 'The Feed', 'Paper Trail') AND messages.trashed_at IS NULL"}
+        AND ${workspaceMessageScope('messages', user.id)}
+    `).bind(...(explicitMessageScope
+      ? [user.activeWorkspaceId, JSON.stringify(selectedIds), user.activeWorkspaceId]
+      : [user.activeWorkspaceId, user.activeWorkspaceId])).all<BulkMessage>(),
     bindings.DB.prepare(`
       SELECT thread_merge_members.merge_id, thread_merges.mailbox_domain,
         thread_merges.folder, thread_merge_members.root_message_id
@@ -73,29 +80,38 @@ export default defineEventHandler(async (event) => {
 
   const messages = messagesResult.results
   const grouping = getThreadGrouping(messages, mergesResult.results)
-  const selectedIds = [...new Set(body.threadIds as string[])]
   const selectedMessages = selectedIds.map(id => messages.find(message => message.id === id))
   if (selectedMessages.some(message => !message)) {
     throw createError({ statusCode: 404, statusMessage: 'Une conversation sélectionnée n’est plus disponible.' })
   }
+  const actionableSelectedMessages = explicitMessageScope
+    ? (selectedMessages as BulkMessage[]).filter(message => !message.trashed_at && ['Imbox', 'The Feed', 'Paper Trail'].includes(message.folder))
+    : selectedMessages as BulkMessage[]
+  if (explicitMessageScope && actionableSelectedMessages.length === 0) {
+    return { action, affectedThreads: 0, affectedMessages: 0, activityBatchId: null, activityCount: 0 }
+  }
 
   const threadRoots = new Set<string>()
-  for (const message of selectedMessages as BulkMessage[]) {
+  for (const message of actionableSelectedMessages) {
     const isInSource = source === 'Reply Later'
       ? message.is_reply_later === 1
       : source === 'Set Aside'
         ? message.folder === 'Imbox' && message.is_set_aside === 1
         : message.folder === source && (source !== 'Imbox' || (message.is_set_aside === 0 && message.is_reply_later === 0))
-    if (!isInSource) throw createError({ statusCode: 409, statusMessage: 'Une conversation a changé de boîte. Actualise la liste avant de réessayer.' })
+    const isInFullThread = explicitMessageScope && body.fullThread === true
+      && ['Imbox', 'The Feed', 'Paper Trail'].includes(message.folder)
+    if (!isInSource && !isInFullThread) throw createError({ statusCode: 409, statusMessage: 'Une conversation a changé de boîte. Actualise la liste avant de réessayer.' })
     const root = grouping.threadIds.get(message.id)
     if (!root) throw createError({ statusCode: 409, statusMessage: 'Une conversation ne peut plus être identifiée.' })
     threadRoots.add(root)
   }
 
-  const affectedMessages = messages.filter(message => threadRoots.has(grouping.threadIds.get(message.id) || ''))
+  const affectedMessages = explicitMessageScope
+    ? actionableSelectedMessages
+    : messages.filter(message => threadRoots.has(grouping.threadIds.get(message.id) || ''))
   if (!affectedMessages.length) throw createError({ statusCode: 404, statusMessage: 'Aucune conversation sélectionnée n’est disponible.' })
   const affectedIds = affectedMessages.map(message => message.id)
-  const mergeIds = [...new Set(affectedMessages.flatMap(message => grouping.manualMergeIds.get(message.id) ?? []))]
+  const mergeIds = explicitMessageScope ? [] : [...new Set(affectedMessages.flatMap(message => grouping.manualMergeIds.get(message.id) ?? []))]
   const messageIdsJson = JSON.stringify(affectedIds)
   const mergeIdsJson = JSON.stringify(mergeIds)
   const statements: D1PreparedStatement[] = []
@@ -163,7 +179,7 @@ export default defineEventHandler(async (event) => {
           JOIN messages ON messages.id = json_extract(undo_item.value, '$.id')
           WHERE messages.is_read = CAST(json_extract(undo_item.value, '$.previousIsRead') AS INTEGER)
             AND messages.read_state_version = CAST(json_extract(undo_item.value, '$.previousReadVersion') AS INTEGER)
-            AND ${workspaceDomainScope('messages.mailbox_domain', user.id)}
+            AND ${workspaceMessageScope('messages', user.id)}
         ) = ?
       `).bind(
         activityId,
@@ -207,7 +223,7 @@ export default defineEventHandler(async (event) => {
       UPDATE messages SET is_read = 1,
         read_state_version = read_state_version + CASE WHEN is_read != 1 THEN 1 ELSE 0 END
       WHERE id IN (SELECT value FROM json_each(?))
-        AND ${workspaceDomainScope('messages.mailbox_domain', user.id)}
+        AND ${workspaceMessageScope('messages', user.id)}
     `).bind(messageIdsJson, user.activeWorkspaceId))
   } else if (action === 'mark-unseen') {
     if (unreadActivityIds.length) {
@@ -223,7 +239,7 @@ export default defineEventHandler(async (event) => {
             AND messages.is_read = CAST(json_extract(undo_item.value, '$.previousIsRead') AS INTEGER)
             AND messages.read_state_version = CAST(json_extract(undo_item.value, '$.previousReadVersion') AS INTEGER)
         )
-          AND ${workspaceDomainScope('messages.mailbox_domain', user.id)}
+          AND ${workspaceMessageScope('messages', user.id)}
       `).bind(JSON.stringify(unreadActivityIds), user.activeWorkspaceId, user.activeWorkspaceId))
     }
   } else if (action === 'reply-later') {
@@ -233,7 +249,7 @@ export default defineEventHandler(async (event) => {
     }
     statements.push(bindings.DB.prepare(`
       UPDATE messages SET is_reply_later = ? WHERE id IN (SELECT value FROM json_each(?))
-        AND ${workspaceDomainScope('messages.mailbox_domain', user.id)}
+        AND ${workspaceMessageScope('messages', user.id)}
     `).bind(enabled ? 1 : 0, messageIdsJson, user.activeWorkspaceId))
   } else if (action === 'set-aside') {
     const enabled = body.enabled as boolean
@@ -245,14 +261,14 @@ export default defineEventHandler(async (event) => {
     }
     statements.push(bindings.DB.prepare(`
       UPDATE messages SET is_set_aside = ? WHERE id IN (SELECT value FROM json_each(?))
-        AND ${workspaceDomainScope('messages.mailbox_domain', user.id)}
+        AND ${workspaceMessageScope('messages', user.id)}
     `).bind(enabled ? 1 : 0, messageIdsJson, user.activeWorkspaceId))
   } else if (action === 'move') {
     const folder = destination as MailFolder
     statements.push(bindings.DB.prepare(`
       UPDATE messages SET folder = ?, is_set_aside = 0, is_reply_later = 0
       WHERE id IN (SELECT value FROM json_each(?))
-        AND ${workspaceDomainScope('messages.mailbox_domain', user.id)}
+        AND ${workspaceMessageScope('messages', user.id)}
     `).bind(folder, messageIdsJson, user.activeWorkspaceId))
     if (mergeIds.length) {
       statements.push(bindings.DB.prepare(`
@@ -263,7 +279,7 @@ export default defineEventHandler(async (event) => {
   } else {
     statements.push(bindings.DB.prepare(`
       UPDATE messages SET trashed_at = ? WHERE id IN (SELECT value FROM json_each(?))
-        AND ${workspaceDomainScope('messages.mailbox_domain', user.id)}
+        AND ${workspaceMessageScope('messages', user.id)}
     `).bind(new Date().toISOString(), messageIdsJson, user.activeWorkspaceId))
   }
 
