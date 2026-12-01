@@ -1,5 +1,6 @@
 <template>
   <main class="login-page password-reset-page">
+    <span class="sr-only password-reset-announcement" role="status" aria-live="polite" aria-atomic="true">{{ successAnnouncement }}</span>
     <section class="login-panel" aria-labelledby="password-reset-title">
       <NuxtLink class="login-brand" to="/login" :aria-label="$t('account.brand')">
         <BrandMark class="login-brand-mark" />
@@ -76,7 +77,7 @@
         </button>
       </form>
 
-      <div v-else-if="hydrated && resetSuccess" class="reset-status" role="status">
+      <div v-else-if="hydrated && resetSuccess" class="reset-status">
         <p>{{ $t('account.passwordReset.resetSuccess') }}</p>
         <NuxtLink class="login-submit password-reset-success-link" to="/login">
           {{ $t('account.login.submit') }}
@@ -111,6 +112,9 @@ const requestSent = ref(false)
 const resetSuccess = ref(false)
 const invalidLink = ref(false)
 const errorMessage = ref('')
+const successAnnouncement = computed(() => resetSuccess.value
+  ? $t('account.passwordReset.resetSuccess')
+  : '')
 const pageTitle = computed(() => resetSuccess.value
   ? $t('account.passwordReset.successTitle')
   : token.value
