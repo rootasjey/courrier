@@ -82,7 +82,7 @@
                   <span>{{ selectedConversationFilterOption?.label }}</span>
                 </template>
               </NCombobox>
-              <button class="sender-history-write" type="button" @click="writeToContact">
+              <button v-if="canWriteMail" class="sender-history-write" type="button" @click="writeToContact">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>
                 {{ $t('contactProfile.writeToContact') }}
               </button>
@@ -213,6 +213,7 @@ const route = useRoute()
 const router = useRouter()
 const { $t } = useI18n()
 const { locale } = useI18nLocale()
+const canWriteMail = useMailWriteAccess()
 const returnTo = ref(mailboxPath('Imbox'))
 onMounted(() => {
   const back = router.options.history.state.back
@@ -353,6 +354,7 @@ function selectConversationFilter(option: { value: ConversationFilter } | null |
 }
 
 async function writeToContact() {
+  if (!canWriteMail.value) return
   await router.push(mailboxPath('Imbox'))
   composeDraftRequest.value = { to: primaryAddress.value, subject: '', body: '' }
 }

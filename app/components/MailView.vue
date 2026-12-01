@@ -29,7 +29,7 @@
               <span class="screener-callout-label" aria-hidden="true">{{ $t(allScreenerSenders.length === 1 ? 'mail.reviewSenderOne' : 'mail.reviewSenderMany', { count: allScreenerSenders.length }) }}</span>
               <span class="screener-callout-count" aria-hidden="true">{{ allScreenerSenders.length }}</span>
             </AppButton>
-            <AppButton v-if="activeFolder !== 'Set Aside'" class="compose-button" variant="primary" type="button" :aria-label="$t('mail.newMessage')" @click="openNewComposer">
+            <AppButton v-if="canWriteMail && activeFolder !== 'Set Aside'" class="compose-button" variant="primary" type="button" :aria-label="$t('mail.newMessage')" @click="openNewComposer">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
               <span>{{ $t('mail.write') }}</span>
             </AppButton>
@@ -451,7 +451,7 @@
         :actions="threadActionDockActions"
       />
 
-      <form v-if="replyComposerOpen" class="reply-composer" @submit.prevent="requestReplySend">
+      <form v-if="canWriteMail && replyComposerOpen" class="reply-composer" @submit.prevent="requestReplySend">
         <div class="reply-composer-to"><span>{{ $t('mail.recipient') }}</span><strong>{{ replyRecipient }}</strong></div>
         <label class="sr-only" for="reply-body">{{ $t('mail.yourReply') }}</label>
         <textarea id="reply-body" v-model="replyBody" autofocus :placeholder="$t('mail.replyPlaceholder')" :disabled="replyLoading || replySending || replyDraftStatus === 'sending'" />
@@ -476,7 +476,7 @@
       :thread-actions="mailThreadActions"
     />
 
-    <OutgoingComposer v-if="composeOpen" v-model:open="composeOpen" :draft-id="composeDraftId" :initial-draft="composeInitialDraft" :new-message-request="composeFreshRequest" @sent="onOutgoingMessageSent" @show-drafts="goToDrafts" />
+    <OutgoingComposer v-if="canWriteMail && composeOpen" v-model:open="composeOpen" :draft-id="composeDraftId" :initial-draft="composeInitialDraft" :new-message-request="composeFreshRequest" @sent="onOutgoingMessageSent" @show-drafts="goToDrafts" />
   </main>
 </template>
 
@@ -623,6 +623,13 @@ const composeDraftId = ref<string | null>(null)
 const composeInitialDraft = ref<{ to: string, subject: string, body: string } | null>(null)
 const composeDraftRequest = useState<{ to: string, subject: string, body: string } | null>('courrier-compose-draft-request', () => null)
 const isDevelopment = import.meta.dev
+const canWriteMail = useMailWriteAccess()
+watch(canWriteMail, (allowed) => {
+  if (allowed) return
+  composeOpen.value = false
+  composeDraftId.value = null
+  composeInitialDraft.value = null
+})
 const composeRequest = useState('courrier-compose-request', () => 0)
 const paletteContext = useState<{ source: MailboxKey, threadIds: string[], screenerPendingCount: number }>('courrier-palette-context', () => ({ source: 'Imbox', threadIds: [], screenerPendingCount: 0 }))
 const screenerClearRequest = useState('courrier-screener-clear-request', () => 0)
@@ -634,6 +641,7 @@ const isImportingFixture = ref(false)
 const fixtureError = ref('')
 
 function openNewComposer() {
+  if (!canWriteMail.value) return
   composeDraftId.value = null
   composeInitialDraft.value = null
   composeOpen.value = true
@@ -670,6 +678,7 @@ function absoluteMailDate(timestamp: string) {
 }
 
 function forwardActiveMessage() {
+  if (!canWriteMail.value) return
   const message = activeThreadMessage.value || selectedMessage.value
   if (!message) return
   threadActionError.value = ''
@@ -795,6 +804,7 @@ watch(mailStateRefreshRevision, () => {
 watch(composeRequest, (request) => {
   if (request === lastComposeRequest) return
   lastComposeRequest = request
+  if (!canWriteMail.value) return
   if (composeOpen.value) {
     composeInitialDraft.value = null
     composeFreshRequest.value = request
@@ -811,6 +821,10 @@ watch(screenerClearRequest, (request) => {
 
 watch(composeDraftRequest, (draft) => {
   if (!draft) return
+  if (!canWriteMail.value) {
+    composeDraftRequest.value = null
+    return
+  }
   composeDraftId.value = null
   composeInitialDraft.value = { ...draft }
   composeOpen.value = true
@@ -1146,6 +1160,7 @@ const usesInboxReaderLayout = computed(() => isInboxReader.value || ['Paper Trai
 
 const mailReply = useMailReply({
   activeMessage: activeThreadMessage,
+  canWrite: canWriteMail,
   translate: key => $t(key),
   afterSend: async (sent) => {
     await refreshMessages()
@@ -1167,13 +1182,19 @@ const {
   saving: replySaving,
   sending: replySending,
   saved: replySaved,
-  openComposer: openReplyComposer,
+  openComposer: openReplyComposerFromAction,
   saveDraft: saveReplyDraft,
   requestSend: requestReplySend,
   send: sendReply,
 } = mailReply
 
+function openReplyComposer() {
+  if (!canWriteMail.value) return
+  return openReplyComposerFromAction()
+}
+
 const threadActionDockState = computed(() => ({
+  canWriteMail: canWriteMail.value,
   folder: activeFolder.value,
   feedNavigation: (isReadingTogether.value || isFeedReader.value) && activeThreadMessage.value
     ? {
@@ -1551,6 +1572,7 @@ function handleThreadReaderShortcut(event: KeyboardEvent) {
     return true
   }
   if (key === 'r') {
+    if (!canWriteMail.value) return false
     event.preventDefault()
     void openReplyComposer()
     return true
