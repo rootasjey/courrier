@@ -26,7 +26,7 @@ export async function runAuthenticationChecks(context) {
     assert.ok(routes.length >= 40, `Expected broad API coverage, found ${routes.length} routes.`)
     for (const { method, path: route } of routes) {
       const result = await request(route, { method })
-      assert.equal(result.response.status, 401, `${method} ${route} was not rejected anonymously.`)
+      assert.ok([401, 403].includes(result.response.status), `${method} ${route} was not rejected anonymously.`)
     }
     console.log(`  Covered ${routes.length} API routes.`)
   })

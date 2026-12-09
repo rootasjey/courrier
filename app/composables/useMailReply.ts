@@ -19,6 +19,7 @@ type SentReply = {
 
 export function useMailReply(options: {
   activeMessage: ComputedRef<ReplyableMessage | undefined>
+  canWrite: ComputedRef<boolean>
   translate: (key: string) => string
   afterSend: (sent: SentReply) => Promise<void>
 }) {
@@ -36,14 +37,23 @@ export function useMailReply(options: {
   let saveRevision = 0
 
   watch(body, () => {
-    if (!composerOpen.value || loading.value || draftStatus.value === 'sending') return
+    if (!options.canWrite.value || !composerOpen.value || loading.value || draftStatus.value === 'sending') return
     saveRevision += 1
     if (saveTimer) clearTimeout(saveTimer)
     saved.value = false
     saveTimer = setTimeout(() => { void saveDraft() }, 650)
   })
 
+  watch(options.canWrite, (canWrite) => {
+    if (canWrite) return
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = undefined
+    composerOpen.value = false
+    sendConfirmOpen.value = false
+  })
+
   async function openComposer() {
+    if (!options.canWrite.value) return
     const message = options.activeMessage.value
     if (!message || loading.value) return
     error.value = ''
@@ -66,6 +76,7 @@ export function useMailReply(options: {
   }
 
   async function saveDraft() {
+    if (!options.canWrite.value) return
     const messageId = draftTargetId.value
     if (!messageId || draftStatus.value === 'sending' || saving.value) return
     if (saveTimer) {
@@ -94,6 +105,7 @@ export function useMailReply(options: {
   }
 
   async function requestSend() {
+    if (!options.canWrite.value) return
     if (!body.value.trim() || sending.value) return
     if (saveTimer) {
       clearTimeout(saveTimer)
@@ -106,6 +118,7 @@ export function useMailReply(options: {
   }
 
   async function send() {
+    if (!options.canWrite.value) return
     const messageId = draftTargetId.value
     if (!messageId || sending.value) return
     sending.value = true

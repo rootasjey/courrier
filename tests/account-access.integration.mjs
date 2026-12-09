@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -25,6 +25,8 @@ const resetToken = 'B'.repeat(43)
 const expiredResetToken = 'C'.repeat(43)
 const serverLogs = []
 let server
+let browserProcess
+let browserServer
 
 function rememberLog(chunk) {
   serverLogs.push(String(chunk))
@@ -36,6 +38,12 @@ function run(command, args) {
   if (result.status !== 0) {
     throw new Error(`${path.basename(command)} ${args.join(' ')} failed:\n${result.stdout}\n${result.stderr}`)
   }
+}
+
+function buildCurrentApp() {
+  const npmCli = process.env.npm_execpath
+  if (npmCli) run(process.execPath, [npmCli, 'run', 'build'])
+  else run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build'])
 }
 
 async function getAvailablePort() {
@@ -80,14 +88,15 @@ async function seedDatabase(configPath, persistPath) {
   }
 
   statements.push(
+    `DELETE FROM mailboxes WHERE id = 'legacy-sender-courrier-test-verbatims-cc';`,
     `INSERT INTO workspaces (id,name,status,created_at,updated_at) VALUES ('workspace-one','Workspace One','active',${sql(now)},${sql(now)}),('workspace-two','Workspace Two','active',${sql(now)},${sql(now)});`,
-    `INSERT INTO workspace_domains (id,workspace_id,domain,verification_status,created_at) VALUES ('domain-alpha','workspace-one','alpha.test','verified',${sql(now)}),('domain-beta','workspace-two','beta.test','verified',${sql(now)}),('domain-pending','workspace-one','pending.test','pending',${sql(now)}),('domain-expired','workspace-one','expired.test','pending',${sql(now)});`,
-    `INSERT INTO mailboxes (id,workspace_id,domain_id,address,status,created_at) VALUES ('mailbox-a1','workspace-one','domain-alpha','inbox@alpha.test','active',${sql(now)}),('mailbox-a2','workspace-one','domain-alpha','hidden@alpha.test','active',${sql(now)}),('mailbox-b1','workspace-two','domain-beta','other@beta.test','active',${sql(now)});`,
+    `INSERT INTO workspace_domains (id,workspace_id,domain,verification_status,created_at) VALUES ('domain-alpha','workspace-one','alpha.test','verified',${sql(now)}),('domain-beta','workspace-two','beta.test','verified',${sql(now)}),('domain-sender','workspace-one','sender.test','verified',${sql(now)}),('domain-pending','workspace-one','pending.test','pending',${sql(now)}),('domain-expired','workspace-one','expired.test','pending',${sql(now)});`,
+    `INSERT INTO mailboxes (id,workspace_id,domain_id,address,status,created_at) VALUES ('mailbox-a1','workspace-one','domain-alpha','inbox@alpha.test','active',${sql(now)}),('mailbox-a2','workspace-one','domain-alpha','hidden@alpha.test','active',${sql(now)}),('mailbox-b1','workspace-two','domain-beta','other@beta.test','active',${sql(now)}),('mailbox-sender','workspace-one','domain-sender','courrier-test@verbatims.cc','active',${sql(now)});`,
     `INSERT INTO workspace_memberships (id,workspace_id,user_id,role,status,created_at) VALUES ('membership-admin','workspace-one','00000000-0000-4000-8000-000000000101','owner','active',${sql(now)}),('membership-member-one','workspace-one','00000000-0000-4000-8000-000000000102','member','active',${sql(now)}),('membership-member-two','workspace-two','00000000-0000-4000-8000-000000000102','member','active',${sql(later)}),('00000000-0000-4000-8000-000000000201','workspace-one','00000000-0000-4000-8000-000000000103','viewer','active',${sql(now)}),('membership-workspace-admin','workspace-two','00000000-0000-4000-8000-000000000104','admin','active',${sql(now)});`,
     `INSERT INTO users (id,email,display_name,status,session_version,created_at,updated_at) VALUES ('00000000-0000-4000-8000-000000000105','pending@example.test','Pending Account','pending',1,${sql(now)},${sql(now)}),('00000000-0000-4000-8000-000000000106','suspended-admin@example.test','Suspended Admin','suspended',1,${sql(now)},${sql(now)});`,
     `INSERT INTO platform_admins (user_id,created_at,created_by_user_id) VALUES ('00000000-0000-4000-8000-000000000101',${sql(now)},NULL),('00000000-0000-4000-8000-000000000106',${sql(now)},'00000000-0000-4000-8000-000000000101'),('00000000-0000-4000-8000-000000000107',${sql(now)},'00000000-0000-4000-8000-000000000101');`,
     `INSERT INTO domain_verification_challenges (domain_id,verification_token,expires_at,created_by_user_id,created_at) VALUES ('domain-expired','expired-domain-verification-token',datetime('now','-1 hour'),'00000000-0000-4000-8000-000000000101',${sql(now)});`,
-    `INSERT INTO mailbox_access_grants (workspace_id,mailbox_id,user_id,status,created_at) VALUES ('workspace-one','mailbox-a1','00000000-0000-4000-8000-000000000101','active',${sql(now)}),('workspace-one','mailbox-a2','00000000-0000-4000-8000-000000000101','active',${sql(now)}),('workspace-one','mailbox-a1','00000000-0000-4000-8000-000000000102','active',${sql(now)}),('workspace-one','mailbox-a1','00000000-0000-4000-8000-000000000103','active',${sql(now)});`,
+    `INSERT INTO mailbox_access_grants (workspace_id,mailbox_id,user_id,status,created_at) VALUES ('workspace-one','mailbox-a1','00000000-0000-4000-8000-000000000101','active',${sql(now)}),('workspace-one','mailbox-a2','00000000-0000-4000-8000-000000000101','active',${sql(now)}),('workspace-one','mailbox-a1','00000000-0000-4000-8000-000000000102','active',${sql(now)}),('workspace-one','mailbox-a1','00000000-0000-4000-8000-000000000103','active',${sql(now)}),('workspace-one','mailbox-sender','00000000-0000-4000-8000-000000000101','active',${sql(now)}),('workspace-one','mailbox-sender','00000000-0000-4000-8000-000000000102','active',${sql(now)});`,
     `INSERT INTO messages (id,message_id,envelope_from,envelope_to,sender_name,sender_address,subject,received_at,text_body,raw_object_key,mailbox_domain,folder) VALUES ('message-a1','<message-a1@alpha.test>','sender@external.test','inbox@alpha.test','Allowed Sender','sender@external.test','Allowed mailbox',${sql(now)},'visible','messages/a1.eml','alpha.test','Imbox'),('message-a2','<message-a2@alpha.test>','sender@external.test','hidden@alpha.test','Hidden Sender','sender@external.test','Hidden mailbox',${sql(now)},'hiddenneedle','messages/a2.eml','alpha.test','Imbox'),('message-b1','<message-b1@beta.test>','sender@external.test','other@beta.test','Other Sender','sender@external.test','Other workspace',${sql(now)},'workspace B','messages/b1.eml','beta.test','Imbox');`,
     `INSERT INTO mailboxes (id,workspace_id,domain_id,address,status,created_at,archived_at,status_before_archive) VALUES ('mailbox-archived','workspace-one','domain-alpha','archived@alpha.test','suspended',${sql(now)},${sql(now)},'active');`,
     `INSERT INTO mailbox_access_grants (workspace_id,mailbox_id,user_id,status,created_at) VALUES ('workspace-one','mailbox-archived','00000000-0000-4000-8000-000000000101','active',${sql(now)}),('workspace-one','mailbox-archived','00000000-0000-4000-8000-000000000102','active',${sql(now)});`,
@@ -100,6 +109,14 @@ async function seedDatabase(configPath, persistPath) {
     `INSERT INTO workspace_invitations (id,workspace_id,email,role,token_hash,expires_at,created_by_user_id,created_at) VALUES ('invitation-local','workspace-one','new.member@example.test','member',${sql(invitationHash)},${sql(later)},'00000000-0000-4000-8000-000000000101',${sql(now)});`,
     `INSERT INTO auth_password_reset_tokens (id,user_id,token_hash,created_at,expires_at) VALUES ('reset-local','00000000-0000-4000-8000-000000000102',${sql(resetTokenHash)},${sql(now)},${sql(later)}),('reset-expired','00000000-0000-4000-8000-000000000103',${sql(expiredResetTokenHash)},${sql(now)},datetime('now','-1 hour'));`,
   )
+
+  statements.push(`UPDATE outgoing_drafts SET content_json = ${sql(JSON.stringify({
+    type: 'doc',
+    content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'Local draft fixture with ' }, { type: 'text', text: 'a project link', marks: [{ type: 'link', attrs: { href: 'https://example.test/project' } }] }] },
+      { type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Read only preview' }] }] }] },
+    ],
+  }))} WHERE id = 'draft-a1';`)
 
   const seedPath = path.join(temporaryDirectory, 'seed.sql')
   await writeFile(seedPath, `${statements.join('\n')}\n`)
@@ -164,9 +181,297 @@ async function request(route, { method = 'GET', cookie = '', body, withOrigin = 
   return { response, data, cookie: cookieHeader || cookie, setCookies }
 }
 
+async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath, persistPath, envPath) {
+  const browserNames = process.env.COURRIER_TEST_BROWSER
+    ? [process.env.COURRIER_TEST_BROWSER]
+    : process.platform === 'win32'
+      ? ['chromium', 'chrome', 'msedge']
+      : ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']
+  let browserPath = ''
+  for (const browserName of browserNames) {
+    if (path.isAbsolute(browserName)) {
+      browserPath = browserName
+      break
+    }
+    const locator = process.platform === 'win32' ? 'where' : 'which'
+    browserPath = spawnSync(locator, [browserName], { encoding: 'utf8' }).stdout.trim().split(/\r?\n/u)[0] || ''
+    if (browserPath) break
+  }
+  if (!browserPath) {
+    return 'No Chromium-based browser found (set COURRIER_TEST_BROWSER to its executable path).'
+  }
+
+  const browserBase = `http://127.0.0.1:${await getAvailablePort()}`
+  browserServer = spawn(process.execPath, [
+    path.join(root, 'node_modules/wrangler/bin/wrangler.js'),
+    'dev', '--local', '--config', configPath, '--ip', '127.0.0.1', '--port', new URL(browserBase).port,
+    '--persist-to', persistPath, '--env-file', envPath,
+  ], {
+    cwd: root,
+    env: {
+      ...process.env,
+      TMPDIR: emailTemporaryDirectory,
+      NUXT_SESSION_PASSWORD: sessionPassword,
+      NUXT_SESSION_NAME: sessionName,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
+  })
+  browserServer.stdout.on('data', rememberLog)
+  browserServer.stderr.on('data', rememberLog)
+  const serverDeadline = Date.now() + 60_000
+  while (Date.now() < serverDeadline) {
+    if (browserServer.exitCode !== null) throw new Error(`Local browser worker exited early.\n${serverLogs.join('')}`)
+    try {
+      const response = await fetch(`${browserBase}/api/account/session`, { signal: AbortSignal.timeout(2_000) })
+      if (response.status === 401) break
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+  if (Date.now() >= serverDeadline) throw new Error(`Local browser worker did not become ready.\n${serverLogs.join('')}`)
+
+  const profile = path.join(temporaryDirectory, 'chromium-profile')
+  browserProcess = spawn(browserPath, [
+    '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--ignore-certificate-errors',
+    '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank',
+  ], { stdio: 'ignore' })
+  let activePort
+  const activePortPath = path.join(profile, 'DevToolsActivePort')
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    if (browserProcess.exitCode !== null) throw new Error('Chromium exited before exposing its DevTools port.')
+    try {
+      activePort = (await readFile(activePortPath, 'utf8')).trim().split('\n')[0]
+      if (activePort) break
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  if (!activePort) throw new Error('Chromium did not expose its DevTools port.')
+
+  const targetResponse = await fetch(`http://127.0.0.1:${activePort}/json/new?about:blank`, { method: 'PUT' })
+  assert.equal(targetResponse.status, 200)
+  const target = await targetResponse.json()
+  let socket = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true })
+    socket.addEventListener('error', reject, { once: true })
+  })
+
+  let commandId = 0
+  const pending = new Map()
+  const requestLog = []
+  let activeCookie = ''
+
+  function attachSocket(targetSocket) {
+    targetSocket.addEventListener('message', (event) => {
+      const message = JSON.parse(event.data)
+      if (message.method === 'Network.requestWillBeSent') {
+        requestLog.push({ url: message.params.request.url, method: message.params.request.method })
+      }
+      if (!message.id) return
+      const resolve = pending.get(message.id)
+      if (resolve) {
+        pending.delete(message.id)
+        if (message.error) resolve.reject(new Error(message.error.message))
+        else resolve.resolve(message.result)
+      }
+    })
+  }
+
+  attachSocket(socket)
+
+  function cdp(method, params = {}) {
+    const id = ++commandId
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject })
+      socket.send(JSON.stringify({ id, method, params }))
+    })
+  }
+
+  async function evaluate(expression) {
+    const result = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text || 'Chromium script evaluation failed.')
+    return result.result.value
+  }
+
+  async function clickSelector(selector) {
+    await evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: 'center', inline: 'center' })`)
+    const point = await evaluate(`(() => { const element = document.querySelector(${JSON.stringify(selector)}); if (!element) return null; const rect = element.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } })()`)
+    assert.ok(point, `Expected clickable element ${selector}.`)
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 })
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 })
+  }
+
+  async function clickAndWait(selector, condition, label) {
+    const deadline = Date.now() + 12_000
+    while (Date.now() < deadline) {
+      await clickSelector(selector)
+      const attemptDeadline = Date.now() + 900
+      while (Date.now() < attemptDeadline) {
+        if (await evaluate(condition)) return
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+    }
+    throw new Error(`Clicking ${selector} did not open ${label}.`)
+  }
+
+  async function waitFor(expression, label) {
+    const until = Date.now() + 20_000
+    while (Date.now() < until) {
+      if (browserProcess.exitCode !== null) throw new Error(`Chromium exited while waiting for ${label}.`)
+      const value = await evaluate(expression)
+      if (value) return value
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    const state = await evaluate("JSON.stringify({ url: location.href, paletteLaunchers: document.querySelectorAll('.palette-launch').length, palette: Boolean(document.querySelector('.command-palette')), body: document.body.innerText.slice(0, 300) })")
+    throw new Error(`Timed out waiting for ${label}. Browser state: ${state}`)
+  }
+
+  async function setSession(cookie) {
+    activeCookie = cookie
+    const separator = cookie.indexOf('=')
+    assert.ok(separator > 0, 'Expected an authenticated session cookie.')
+    const name = cookie.slice(0, separator)
+    const value = cookie.slice(separator + 1)
+    await cdp('Network.setCookie', { name, value, url: browserBase, path: '/', httpOnly: true, sameSite: 'Lax' })
+  }
+
+  async function switchToFreshTab() {
+    const response = await fetch(`http://127.0.0.1:${activePort}/json/new?about:blank`, { method: 'PUT' })
+    assert.equal(response.status, 200)
+    const newTarget = await response.json()
+    socket.close()
+    socket = new WebSocket(newTarget.webSocketDebuggerUrl)
+    await new Promise((resolve, reject) => {
+      socket.addEventListener('open', resolve, { once: true })
+      socket.addEventListener('error', reject, { once: true })
+    })
+    attachSocket(socket)
+    await cdp('Page.enable')
+    await cdp('Runtime.enable')
+    await cdp('Network.enable')
+  }
+
+  async function navigate(route) {
+    const currentPath = await evaluate('location.pathname')
+    if (await evaluate("location.href === 'about:blank'")) {
+      await cdp('Page.navigate', { url: new URL(route, browserBase).href })
+    } else if (currentPath === route) {
+      await switchToFreshTab()
+      if (activeCookie) await setSession(activeCookie)
+      await cdp('Page.navigate', { url: new URL(route, browserBase).href })
+    } else {
+      await switchToFreshTab()
+      if (activeCookie) await setSession(activeCookie)
+      await cdp('Page.navigate', { url: new URL(route, browserBase).href })
+    }
+    await waitFor(`location.pathname === ${JSON.stringify(route)}`, `${route} navigation`)
+    await waitFor("document.readyState === 'complete'", `${route} page load`)
+    await waitFor("document.querySelector('main.mail-page')", `${route} mail view`)
+  }
+
+  try {
+    await cdp('Page.enable')
+    await cdp('Runtime.enable')
+    await cdp('Network.enable')
+
+    await setSession(viewerCookie)
+    await navigate('/mail/inbox')
+    assert.equal(await evaluate("Boolean(document.querySelector('.compose-button'))"), false)
+    await waitFor("document.querySelector('.palette-launch')", 'viewer palette launcher')
+    await clickAndWait('.palette-launch', "Boolean(document.querySelector('.command-palette'))", 'viewer command palette')
+    const viewerPalette = await evaluate("Array.from(document.querySelectorAll('.command-palette-option')).map(option => option.innerText).join('\\n')")
+    assert.doesNotMatch(viewerPalette, /Nouveau message|New message/u)
+    assert.equal(await evaluate("Array.from(document.querySelectorAll('.command-palette-option kbd')).some(key => key.textContent.trim() === 'C')"), false)
+    await clickSelector('.command-palette-escape')
+    await waitFor("!document.querySelector('.command-palette')", 'viewer command palette close')
+
+    await navigate('/mail/drafts')
+    requestLog.length = 0
+    await waitFor("document.querySelector('.draft-open')", 'viewer draft row')
+    await clickSelector('.draft-open')
+    await waitFor("document.querySelector('.dialog-content.draft-read-only-card .draft-read-only-content-shell')", 'viewer read-only draft')
+    assert.equal(await evaluate("Boolean(document.querySelector('.compose-window'))"), false)
+    assert.equal(await evaluate("Boolean(document.querySelector('.dialog-content.draft-read-only-card [contenteditable], .dialog-content.draft-read-only-card input, .dialog-content.draft-read-only-card textarea'))"), false)
+    const readOnlyDraftBody = await evaluate("document.querySelector('.draft-read-only-content-shell')?.innerText || ''")
+    assert.match(readOnlyDraftBody, /a project link/u)
+    assert.match(readOnlyDraftBody, /https:\/\/example\.test\/project/u)
+    assert.ok(requestLog.some(item => item.url.endsWith('/api/outgoing-drafts/draft-a1') && item.method === 'GET'))
+    assert.ok(requestLog.every(item => ['GET', 'HEAD', 'OPTIONS'].includes(item.method)), `Viewer draft view issued a mutation: ${JSON.stringify(requestLog)}`)
+
+    await navigate('/mail/inbox')
+    await waitFor("document.querySelector('.mailbox-thread-subject')", 'viewer message row')
+    await clickSelector('.mailbox-thread-subject')
+    await waitFor("document.querySelector('.thread-action-footer')", 'viewer message reader')
+    const viewerActions = await evaluate("document.querySelector('.thread-action-footer')?.innerText || ''")
+    assert.doesNotMatch(viewerActions, /Répondre|Reply|Transférer|Forward/u)
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'r', code: 'KeyR', windowsVirtualKeyCode: 82 })
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'r', code: 'KeyR', windowsVirtualKeyCode: 82 })
+    assert.equal(await evaluate("Boolean(document.querySelector('.reply-composer'))"), false)
+    console.log('PASS browser viewer flow: no compose option or C hint, R does not open reply, draft opens without editable controls or mutations.')
+
+    await setSession(memberCookie)
+    await navigate('/mail/inbox')
+    assert.equal(await evaluate("Boolean(document.querySelector('.compose-button'))"), true)
+    requestLog.length = 0
+    await clickSelector('.compose-button')
+    await waitFor("document.querySelector('.compose-window')", 'member compose button')
+    await waitFor("document.querySelector('.compose-subject-input')", 'member composer subject field')
+    assert.equal(await evaluate("Boolean(document.querySelector('.compose-subject-input'))"), true)
+    assert.ok(!requestLog.some(item => /\/send(?:\?|$)/u.test(item.url)), 'Opening the composer must not send email.')
+
+    await navigate('/mail/inbox')
+    await waitFor("document.querySelector('.palette-launch')", 'member palette launcher')
+    await clickAndWait('.palette-launch', "Boolean(document.querySelector('.command-palette'))", 'member command palette')
+    const memberComposeOption = await evaluate("Array.from(document.querySelectorAll('.command-palette-option')).find(option => /Nouveau message|New message/.test(option.innerText))?.innerText || ''")
+    assert.ok(memberComposeOption, 'Member palette should expose compose.')
+    assert.match(memberComposeOption, /\bC\b/u)
+    const composePoint = await evaluate("(() => { const element = Array.from(document.querySelectorAll('.command-palette-option')).find(option => /Nouveau message|New message/.test(option.innerText)); if (!element) return null; const rect = element.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } })()")
+    assert.ok(composePoint, 'Member palette compose option should be visible.')
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: composePoint.x, y: composePoint.y, button: 'left', clickCount: 1 })
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: composePoint.x, y: composePoint.y, button: 'left', clickCount: 1 })
+    await waitFor("document.querySelector('.compose-window')", 'member palette compose action')
+    assert.ok(!requestLog.some(item => /\/send(?:\?|$)/u.test(item.url)), 'Palette composition must not send email.')
+
+    await navigate('/mail/inbox')
+    await waitFor("document.querySelector('.mailbox-thread-subject')", 'member message row')
+    await clickSelector('.mailbox-thread-subject')
+    await waitFor("document.querySelector('.thread-action-footer')", 'member message reader')
+    const memberActions = await evaluate("document.querySelector('.thread-action-footer')?.innerText || ''")
+    assert.match(memberActions, /Répondre|Reply/u)
+    assert.match(memberActions, /Transférer|Forward/u)
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'r', code: 'KeyR', windowsVirtualKeyCode: 82 })
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'r', code: 'KeyR', windowsVirtualKeyCode: 82 })
+    await waitFor("document.querySelector('.reply-composer textarea')", 'member reply action')
+    assert.ok(!requestLog.some(item => /\/send(?:\?|$)/u.test(item.url)), 'Opening a reply must not send email.')
+    await clickSelector('.reply-secondary')
+    const forwardButton = await evaluate("(() => { const element = Array.from(document.querySelectorAll('.thread-action-footer button')).find(button => /Transférer|Forward/.test(button.innerText)); if (!element) return null; const rect = element.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } })()")
+    assert.ok(forwardButton, 'Member reader should expose the forward button.')
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: forwardButton.x, y: forwardButton.y, button: 'left', clickCount: 1 })
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: forwardButton.x, y: forwardButton.y, button: 'left', clickCount: 1 })
+    await waitFor("document.querySelector('.compose-window')", 'member forward action')
+    assert.ok(!requestLog.some(item => /\/send(?:\?|$)/u.test(item.url)), 'Opening a forward must not send email.')
+    console.log('PASS browser member flow: compose button, palette C action, reply, and forward are available without sending.')
+  } finally {
+    socket.close()
+    if (browserProcess && browserProcess.exitCode === null) {
+      browserProcess.kill('SIGTERM')
+      await Promise.race([
+        new Promise(resolve => browserProcess.once('exit', resolve)),
+        new Promise(resolve => setTimeout(resolve, 5000)),
+      ])
+      if (browserProcess.exitCode === null) browserProcess.kill('SIGKILL')
+    }
+  }
+}
+
 let checkCount = 0
 async function check(label, action) {
-  await action()
+  const skipped = await action()
+  if (typeof skipped === 'string') {
+    console.log(`SKIP: ${label} — ${skipped}`)
+    return
+  }
   checkCount++
   console.log(`PASS ${checkCount}: ${label}`)
 }
@@ -197,7 +502,31 @@ async function stopServer() {
   server.stderr?.destroy()
 }
 
+async function stopChildServer(child) {
+  if (!child || child.exitCode !== null) return
+  child.kill('SIGINT')
+  await Promise.race([
+    new Promise(resolve => child.once('exit', resolve)),
+    new Promise(resolve => setTimeout(resolve, 5000)),
+  ])
+  if (child.exitCode === null) {
+    try {
+      if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL')
+      else child.kill('SIGKILL')
+    } catch {}
+    await Promise.race([
+      new Promise(resolve => child.once('exit', resolve)),
+      new Promise(resolve => setTimeout(resolve, 5000)),
+    ])
+  }
+  child.stdout?.destroy()
+  child.stderr?.destroy()
+}
+
 try {
+  console.log('Building the current app for the local authentication integration test.')
+  buildCurrentApp()
+
   const persistPath = path.join(temporaryDirectory, 'state')
   const configPath = path.join(temporaryDirectory, 'wrangler.jsonc')
   const nuxtLayerPath = path.join(temporaryDirectory, 'nuxt.config.ts')
@@ -206,6 +535,7 @@ try {
     name: 'courrier-auth-test',
     compatibility_date: '2026-09-28',
     main: path.join(root, '.output/server/index.mjs'),
+    assets: { directory: path.join(root, '.output/public'), binding: 'ASSETS' },
     d1_databases: [{
       binding: 'DB',
       database_name: 'courrier-auth-test',
@@ -248,8 +578,8 @@ try {
 
   const context = {
     assert, check, createHash, path, process, request, root, run, temporaryDirectory,
-    persistPath, configPath, protectedApiRoutes, resetToken, expiredResetToken,
-    sessionName, writeFile, serverLogs, sql,
+    persistPath, configPath, envPath, protectedApiRoutes, resetToken, expiredResetToken,
+    sessionName, writeFile, serverLogs, sql, checkMailWriteUiInChromium,
     state: { memberCookie: '', viewerCookie: '', adminCookie: '' },
   }
   await runAuthenticationChecks(context)
@@ -264,6 +594,7 @@ try {
   process.exitCode = 1
 } finally {
   await stopServer()
+  await stopChildServer(browserServer)
   await rm(path.join(root, '.nuxt-auth-test'), { recursive: true, force: true })
   await rm(emailTemporaryDirectory, { recursive: true, force: true })
   await rm(temporaryDirectory, { recursive: true, force: true })

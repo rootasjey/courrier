@@ -1,6 +1,6 @@
 
 export async function runMailboxScopeChecks(context) {
-  const { assert, check, createHash, path, process, request, root, run, temporaryDirectory, persistPath, configPath, protectedApiRoutes, resetToken, expiredResetToken, sessionName, writeFile, serverLogs, sql } = context
+  const { assert, check, createHash, path, process, request, root, run, temporaryDirectory, persistPath, configPath, protectedApiRoutes, resetToken, expiredResetToken, sessionName, writeFile, serverLogs, sql, checkMailWriteUiInChromium, envPath } = context
   const { state } = context
   await check('member sees only explicitly granted mailbox messages and drafts', async () => {
     const messages = await request('/api/messages', { cookie: state.memberCookie })
@@ -9,6 +9,19 @@ export async function runMailboxScopeChecks(context) {
     const drafts = await request('/api/outgoing-drafts', { cookie: state.memberCookie })
     assert.equal(drafts.response.status, 200, JSON.stringify(drafts.data))
     assert.deepEqual(drafts.data.map(value => value.id), ['draft-a1'])
+  })
+  await check('member with mail.write can create a draft without sending it', async () => {
+    const created = await request('/api/outgoing-drafts', {
+      method: 'POST',
+      cookie: state.memberCookie,
+      body: { to: 'recipient@example.test', subject: 'Local draft permission check' },
+    })
+    assert.equal(created.response.status, 200, JSON.stringify(created.data))
+    assert.equal(created.data.status, 'draft')
+    assert.equal(created.data.subject, 'Local draft permission check')
+    assert.deepEqual((await request(`/api/outgoing-drafts/${encodeURIComponent(created.data.id)}`, {
+      method: 'DELETE', cookie: state.memberCookie,
+    })).data, { deleted: true })
   })
   await check('mail export contains only messages from explicitly granted mailboxes', async () => {
     const result = await request('/api/export', { cookie: state.memberCookie, readBody: false })
@@ -145,6 +158,9 @@ export async function runMailboxScopeChecks(context) {
     }
     assert.equal((await request('/api/admin/overview', { cookie: state.viewerCookie })).response.status, 403)
     console.log(`  Covered ${readableRoutes.length} viewer reads and ${writeRoutes.length} denied writes.`)
+  })
+  await check('authenticated viewer and member mail UI permissions work in Chromium', async () => {
+    return checkMailWriteUiInChromium(state.memberCookie, state.viewerCookie, configPath, persistPath, envPath)
   })
   await check('workspace administrators can inspect only their mailbox grants, not platform administration', async () => {
     const login = await request('/api/auth/login', {
