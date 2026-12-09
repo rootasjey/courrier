@@ -161,7 +161,12 @@
 .invitation-link-button { display: inline-flex; align-items: center; justify-content: center; padding: 0 18px; text-decoration: none; }
 .invitation-card .login-kicker { margin-top: 0; }
 .login-page { display: grid; grid-template-columns: minmax(0, .92fr) minmax(380px, 1.08fr); gap: clamp(38px, 8vw, 112px); width: min(1120px, calc(100% - 64px)); min-height: 100svh; align-items: center; margin: 0 auto; padding: 58px 0; }
-.password-reset-page .login-copy { margin: 48px 0 25px; }
+.password-reset-page.login-page { grid-template-columns: minmax(0, 1fr); width: min(100% - 40px, 460px); }
+.password-reset-page .login-panel { width: 100%; }
+.password-reset-page .login-copy { margin: 52px 0 28px; }
+.password-reset-page .login-copy h1 { font-size: clamp(32px, 5vw, 44px); letter-spacing: -1.3px; line-height: 1.12; }
+.password-reset-success-link { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; justify-self: start; padding: 0 20px; border-radius: 999px; text-decoration: none; }
+.password-reset-success-link:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .login-panel { width: min(100%, 440px); padding: 24px 0; }
 .login-brand { display: inline-flex; align-items: center; gap: 11px; color: var(--ink); font-size: 22px; font-weight: 730; letter-spacing: -.6px; text-decoration: none; }
 .login-brand-mark { display: block; width: 39px; height: 39px; flex: 0 0 auto; }
