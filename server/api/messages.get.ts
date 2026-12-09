@@ -103,6 +103,10 @@ export default defineEventHandler(async (event) => {
   ])
   const results = messageResult.results
   const { threadIds, manualMergeIds } = getThreadGrouping(results, mergeResult.results)
+  const conversationGrouping = getThreadGrouping(
+    results.map(message => ({ ...message, mailbox_domain: '__all_accessible_domains__', folder: '__all_accessible_messages__' })),
+    mergeResult.results.map(merge => ({ ...merge, mailbox_domain: '__all_accessible_domains__', folder: '__all_accessible_messages__' })),
+  )
   const threadRouteIds = new Map<string, string>()
   const messagesById = new Map(results.map(message => [message.id, message]))
 
@@ -128,8 +132,19 @@ export default defineEventHandler(async (event) => {
     tagsByMessage.set(tag.message_id, tags)
   }
 
+  const requestedRouteMessage = results.find((message) => {
+    const threadRoot = threadIds.get(message.id) || message.id
+    return threadRouteIds.get(threadRoot) === requestedThreadId
+  })
+  const requestedConversationId = requestedRouteMessage
+    ? conversationGrouping.threadIds.get(requestedRouteMessage.id)
+    : undefined
+  const includeFullThread = params.fullThread === 'true' || params.fullThread === '1'
   const requestedMessages = includeBody
     ? results.filter((message) => {
+        if (includeFullThread && requestedConversationId) {
+          return conversationGrouping.threadIds.get(message.id) === requestedConversationId
+        }
         const threadRoot = threadIds.get(message.id) || message.id
         return threadRouteIds.get(threadRoot) === requestedThreadId
       })
@@ -157,12 +172,15 @@ export default defineEventHandler(async (event) => {
     return {
       id: message.id,
       threadId,
+      conversationId: conversationGrouping.threadIds.get(message.id) || threadId,
       threadSubject: subjectOverrides.get(`${message.mailbox_domain}\u0000${threadId}`) ?? null,
       manualMergeIds: manualMergeIds.get(message.id) ?? [],
       tags: tagsByMessage.get(message.id) ?? [],
       sender: message.sender_name || message.sender_address || message.envelope_from,
       address: message.sender_address || message.envelope_from,
       recipient: message.is_outgoing ? message.envelope_to : '',
+      recipientAddress: message.is_outgoing ? '' : message.envelope_to.trim().toLocaleLowerCase('en-US'),
+      mailboxAddress: (message.is_outgoing ? message.envelope_from : message.envelope_to).trim().toLocaleLowerCase('en-US'),
       isOutgoing: Boolean(message.is_outgoing),
       mailboxDomain: message.mailbox_domain,
       subject: message.subject,

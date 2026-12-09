@@ -344,6 +344,9 @@
 .thread-back-link:hover { background: transparent; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .thread-back-link svg { width: 17px; height: 17px; flex: 0 0 17px; margin-left: -6px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .thread-back-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.recipient-filter-thread-toggle { min-height: 32px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
+.recipient-filter-thread-toggle:hover { background: var(--surface-soft); }
+.recipient-filter-thread-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .is-thread-reader .thread-subject-header .message-subject-heading { display: block; }
 .is-thread-reader .thread-subject-header .message-subject { width: 100%; max-width: 22ch; justify-self: start; margin: 0 0 23px; font-size: clamp(29px, 3.6vw, 44px); font-weight: 710; letter-spacing: -.055em; line-height: 1.08; text-align: left; }
@@ -424,6 +427,7 @@
   .thread-selection-row.thread-card-relief { min-height: 178px; padding: 18px 16px 16px; }
   .is-thread-reader .thread-subject-header { margin: 14px auto 17px; padding-inline: 0; }
   .is-thread-reader .thread-reader-topline { margin-bottom: 17px; }
+  .recipient-filter-thread-toggle { max-width: 52%; text-align: right; }
   .is-thread-reader .thread-carousel-navigation { grid-template-columns: 28px minmax(0, 1fr) 28px; gap: 5px; }
   .is-thread-reader .thread-message-tab { min-width: 175px; flex-basis: 175px; }
   .thread-attachment-card { width: 156px; }
@@ -443,6 +447,9 @@
   .mailbox-view .compose-button span { display: none; }
   .mailbox-view .compose-button { width: 39px; padding: 0; }
   .mailbox-view .compose-button svg { width: 18px; height: 18px; }
+  .mailbox-view .recipient-filter, .mailbox-view .mailbox-filter { grid-column: 1 / -1; width: 100%; align-items: stretch; flex-direction: column; }
+  .mailbox-view .recipient-filter select, .mailbox-view .mailbox-filter select { width: 100%; max-width: none; }
+  .mailbox-view .mailbox-filter-error { grid-column: 1 / -1; }
   .thread-selection-row.thread-card-lavender,
   .thread-selection-row.thread-card-relief { min-height: 178px; }
   .is-thread-reader .thread-subject-header { padding-inline: 0; }

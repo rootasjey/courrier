@@ -40,6 +40,32 @@
           <span v-if="!isGlobalSearch && ['Imbox', 'Paper Trail'].includes(activeFolder)" class="heading-count">{{ visibleThreads.length }}</span>
         </h1>
         <p v-if="activeFolder === 'Imbox' && !isGlobalSearch" class="list-kicker">{{ $t('mail.recentlyReceived') }}</p>
+        <label v-if="activeFolder === 'Imbox' && !isGlobalSearch && (accessibleMailboxes.length || selectedMailboxScope)" class="mailbox-filter">
+          <span>{{ $t('mail.filterByMailbox') }}</span>
+          <select :value="selectedMailboxScope" @change="updateMailboxScope">
+            <option value="">{{ $t('mail.allAccessibleMailboxes') }}</option>
+            <option v-if="selectedMailboxScope && !hasSelectedMailboxOption" :value="selectedMailboxScope">{{ selectedMailboxScope }}</option>
+            <optgroup :label="$t('mail.domains')">
+              <option v-for="domain in accessibleDomains" :key="domain" :value="`domain:${domain}`">{{ domain }}</option>
+            </optgroup>
+            <optgroup :label="$t('mail.mailboxes')">
+              <option v-for="mailbox in accessibleMailboxes" :key="mailbox.address" :value="`mailbox:${mailbox.address}`">{{ mailbox.address }}</option>
+            </optgroup>
+          </select>
+        </label>
+        <label v-if="activeFolder === 'Imbox' && !isGlobalSearch && (accessibleRecipientAddresses.length || selectedRecipientAddress)" class="recipient-filter">
+          <span>{{ $t('mail.filterByRecipient') }}</span>
+          <select :value="selectedRecipientAddress" @change="updateRecipientFilter">
+            <option value="">{{ $t('mail.allRecipients') }}</option>
+            <option v-if="selectedRecipientAddress && !accessibleRecipientAddresses.includes(selectedRecipientAddress)" :value="selectedRecipientAddress">{{ selectedRecipientAddress }}</option>
+            <option v-for="address in accessibleRecipientAddresses" :key="address" :value="address">{{ address }}</option>
+          </select>
+        </label>
+        <p v-if="activeFolder === 'Imbox' && !isGlobalSearch && accessibleMailboxesError" class="mailbox-filter-error" role="alert">
+          {{ $t('mail.mailboxFilterLoadError') }}
+          <button type="button" @click="refreshAccessibleMailboxes()">{{ $t('mail.retry') }}</button>
+        </p>
+        <p v-if="isFilteredView" class="filter-action-scope" role="note">{{ $t('mail.filteredActionScope') }}</p>
         <p v-if="activeFolder === 'Screener'" class="screener-intro">{{ $t('mail.screenerIntro') }}</p>
       </header>
 
@@ -121,12 +147,12 @@
               <span class="thread-selection-delete-icon i-icon-park-outline-delete-themes" aria-hidden="true" />
             </button>
           </NTooltip>
-          <NTooltip v-if="selectedThreadIds.length > 1" :content="$t(isMergingThreads ? 'mail.merging' : 'bulk.merge')" :una="{ tooltipContent: 'compose-tooltip-content z-[120]' }">
+          <NTooltip v-if="!isFilteredView && selectedThreadIds.length > 1" :content="$t(isMergingThreads ? 'mail.merging' : 'bulk.merge')" :una="{ tooltipContent: 'compose-tooltip-content z-[120]' }">
             <button type="button" class="thread-selection-action" :aria-label="$t(isMergingThreads ? 'mail.merging' : 'bulk.merge')" :disabled="isApplyingBulkAction || isMergingThreads" @click="mergeDialogOpen = true">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.2" /><circle cx="18" cy="18" r="2.2" /><circle cx="18" cy="6" r="2.2" /><path d="M8.2 6h3a4 4 0 0 1 4 4v5.8M8.2 6H10a5 5 0 0 1 5 5" /></svg>
             </button>
           </NTooltip>
-          <ThreadTagPicker v-if="canAssignTags" :tags="workspaceTags" :assigned="selectedThreadTags" :message-ids="selectedThreadMessageIds" @changed="refreshTagAssignments" />
+          <ThreadTagPicker v-if="canAssignTags" :tags="workspaceTags" :assigned="selectedThreadTags" :message-ids="selectedThreadMessageIds" :exclude-trashed="isFilteredView" @changed="refreshTagAssignments" />
           <button type="button" class="thread-selection-cancel" :disabled="isApplyingBulkAction" @click="clearThreadSelection">{{ $t('bulk.cancel') }}</button>
         </div>
       </Transition>
@@ -271,7 +297,7 @@
       <div v-else class="empty-list">
         <svg class="empty-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="14" cy="14" r="8.5" /><path d="m20 20 6 6" /></svg>
         <strong>{{ $t(activeFolder === 'Screener' ? 'mail.emptyScreenerTitle' : activeFolder === 'Trash' ? 'mail.emptyTrashTitle' : activeFolder === 'Set Aside' ? 'mail.emptySetAsideTitle' : activeFolder === 'Reply Later' ? 'mail.emptyReplyLaterTitle' : 'mail.emptyFolderTitle') }}</strong>
-        <span>{{ $t(search ? 'mail.emptySearchHint' : activeFolder === 'Screener' ? 'mail.emptyScreenerHint' : activeFolder === 'Trash' ? 'mail.emptyTrashHint' : activeFolder === 'Set Aside' ? 'mail.emptySetAsideHint' : activeFolder === 'Reply Later' ? 'mail.emptyReplyLaterHint' : 'mail.emptyFolderHint') }}</span>
+        <span>{{ $t(selectedRecipientAddress || selectedMailboxScope ? 'mail.emptyInboxFilters' : search ? 'mail.emptySearchHint' : activeFolder === 'Screener' ? 'mail.emptyScreenerHint' : activeFolder === 'Trash' ? 'mail.emptyTrashHint' : activeFolder === 'Set Aside' ? 'mail.emptySetAsideHint' : activeFolder === 'Reply Later' ? 'mail.emptyReplyLaterHint' : 'mail.emptyFolderHint') }}</span>
         <button v-if="isDevelopment && activeFolder === 'Imbox' && !search" class="fixture-button" type="button" :disabled="isImportingFixture" @click="importFixture">
           {{ isImportingFixture ? $t('mail.importFixture') : $t('mail.loadFixture') }}
         </button>
@@ -313,7 +339,11 @@
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12.5 4.5-5.5 5.5 5.5 5.5" /></svg>
             <span>{{ activeFolder === 'Imbox' ? $t('mail.backToInbox') : $t('mail.backToFolder', { folder: mailboxByName(activeFolder).label }) }}</span>
           </button>
+          <button v-if="selectedRecipientAddress" class="recipient-filter-thread-toggle" type="button" @click="setFullThreadVisible(!isShowingFullThread)">
+            {{ $t(isShowingFullThread ? 'mail.showMatchingMessages' : 'mail.showFullThread') }}
+          </button>
         </div>
+        <p v-if="isFilteredView" class="filter-action-scope" role="note">{{ $t('mail.filteredActionScope') }}</p>
         <div v-if="isEditingThreadSubject" class="thread-subject-editor">
           <form @submit.prevent="saveThreadSubject">
             <input
@@ -367,7 +397,7 @@
         @touchend.passive="isReadingTogether && !isFeedReader ? finishFeedTouch($event) : undefined"
         @touchcancel="isReadingTogether && !isFeedReader ? feedTouchOrigin = null : undefined"
       >
-        <div v-if="!isFeedReader && selectedThread?.manualMergeIds.length" class="merged-thread-control">
+        <div v-if="!isFilteredView && !isFeedReader && selectedThread?.manualMergeIds.length" class="merged-thread-control">
           <span>{{ $t('mail.mergedConversationNote') }}</span>
           <button type="button" class="thread-split-button" :disabled="isSplittingThread" @click="splitDialogOpen = true">
             {{ isSplittingThread ? $t('mail.splitting') : $t('mail.splitThreads') }}
@@ -506,6 +536,7 @@ import { useMailKeyboardShortcuts } from '~/composables/useMailKeyboardShortcuts
 import { useScreenerKeyboardShortcuts } from '~/composables/useScreenerKeyboardShortcuts'
 import type { MailboxFolder, StoredFolder, WorkspaceTag } from '~/types/mail'
 import { mailboxByName, mailboxFromPath, mailboxPath, mailboxes, senderPath, threadIdFromPath, threadPath, type MailboxKey } from '~/utils/mailbox-routing'
+import { buildInboxReturnQuery, buildThreadRouteQuery } from '~/utils/mail-filter-routing'
 
 const OutgoingComposer = defineAsyncComponent(() => import('~/components/OutgoingComposer.vue'))
 const MAX_READ_TOGETHER_ITEMS = 50
@@ -515,6 +546,7 @@ type Folder = MailboxKey
 type InboxMessage = {
   id: string
   threadId: string
+  conversationId: string
   threadSubject: string | null
   manualMergeIds: string[]
   tags: WorkspaceTag[]
@@ -534,6 +566,8 @@ type InboxMessage = {
   isReplyLater: boolean
   isOutgoing: boolean
   recipient: string
+  recipientAddress: string
+  mailboxAddress: string
   mailboxDomain: string
   initials: string
   color: string
@@ -574,6 +608,9 @@ const router = useRouter()
 const commandPaletteOpen = useState<boolean>('courrier-command-palette-open', () => false)
 const activeFolder = computed(() => mailboxFromPath(route.path))
 const selectedTagId = computed(() => typeof route.query.tag === 'string' ? route.query.tag : '')
+const selectedRecipientAddress = computed(() => typeof route.query.recipient === 'string' ? route.query.recipient.trim().toLocaleLowerCase('en-US') : '')
+const selectedMailboxScope = computed(() => typeof route.query.mailboxScope === 'string' ? route.query.mailboxScope : '')
+const isFilteredView = computed(() => Boolean(selectedRecipientAddress.value || selectedMailboxScope.value))
 const searchExceedsLimit = computed(() => search.value.trim().length > 200)
 const search = computed({
   get: () => typeof route.query.q === 'string' ? route.query.q : '',
@@ -594,6 +631,7 @@ const {
   searchTotal,
 } = useMailViewSearch(search, activeFolder)
 const selectedId = computed(() => threadIdFromPath(route.path))
+const isShowingFullThread = computed(() => Boolean(selectedId.value) && route.query.fullThread === '1')
 const isReadingMessage = computed(() => Boolean(selectedId.value))
 const threadActionDock = ref<{
   openTagPicker: () => Promise<void>
@@ -715,6 +753,15 @@ async function onOutgoingMessageSent() {
 const { data: inboxMessages, refresh: refreshInboxMessages, error: inboxMessagesError } = await useFetch<InboxMessage[]>('/api/messages', {
   default: () => [],
 })
+const { data: accessibleMailboxesData, error: accessibleMailboxesError, refresh: refreshAccessibleMailboxes } = await useFetch<{ mailboxes: { address: string, domain: string }[] }>('/api/mailboxes/accessible', {
+  default: () => ({ mailboxes: [] }),
+})
+const accessibleMailboxes = computed(() => accessibleMailboxesData.value?.mailboxes ?? [])
+const accessibleDomains = computed(() => [...new Set(accessibleMailboxes.value.map(mailbox => mailbox.domain))])
+const accessibleRecipientAddresses = computed(() => accessibleMailboxes.value.map(mailbox => mailbox.address))
+const hasSelectedMailboxOption = computed(() => accessibleMailboxes.value.some(mailbox =>
+  `domain:${mailbox.domain}` === selectedMailboxScope.value || `mailbox:${mailbox.address}` === selectedMailboxScope.value,
+))
 const { data: workspaceTagState, refresh: refreshWorkspaceTagState } = await useFetch<{ canManage: boolean, canAssign: boolean, tags: WorkspaceTag[] }>('/api/tags', {
   default: () => ({ canManage: false, canAssign: false, tags: [] }),
 })
@@ -722,7 +769,7 @@ const workspaceTags = computed(() => workspaceTagState.value?.tags ?? [])
 const canManageTags = computed(() => Boolean(workspaceTagState.value?.canManage))
 const canAssignTags = computed(() => Boolean(workspaceTagState.value?.canAssign))
 
-const mailThreadContent = useMailThreadContent(inboxMessages, selectedId, refreshInboxMessages)
+const mailThreadContent = useMailThreadContent(inboxMessages, selectedId, refreshInboxMessages, isShowingFullThread)
 const {
   isLoadingSelectedThread: isThreadContentLoading,
   loadThreadContent,
@@ -846,6 +893,7 @@ const bulkMoveOptions = computed(() => bulkMoveDestinations.value.map(folder => 
 const {
   folderMessages,
   folderThreads,
+  selectedThread,
   visibleThreads,
   feedEditions,
   visibleFeedEditions,
@@ -856,6 +904,10 @@ const {
   activeFolder,
   search,
   selectedTagId,
+  selectedRecipientAddress,
+  selectedMailboxScope,
+  showFullThread: isShowingFullThread,
+  selectedThreadId: selectedId,
 })
 
 const stackPreviewLimit = computed(() => Math.max(1, Math.min(5, Math.floor((viewportHeight.value - 148) / 70) + 1)))
@@ -942,7 +994,9 @@ const selectedThreadIds = computed(() => activeFolder.value === 'The Feed'
       .map(message => message.threadId))]
   : [...selectedItemIds.value])
 const selectedThreads = computed(() => selectableThreads.value.filter(thread => selectedThreadIds.value.includes(thread.id)))
-const selectedThreadMessageIds = computed(() => [...new Set(selectedThreads.value.flatMap(thread => thread.messages.map(message => message.id)))])
+const selectedThreadMessageIds = computed(() => [...new Set(selectedThreads.value.flatMap(thread => thread.messages
+  .filter(message => !isFilteredView.value || message.folder !== 'Trash')
+  .map(message => message.id)))])
 const selectedThreadTags = computed(() => {
   if (!selectedThreads.value.length) return []
   const commonIds = new Set(selectedThreads.value[0]!.tags.map(tag => tag.id))
@@ -952,7 +1006,7 @@ const selectedThreadTags = computed(() => {
   return selectedThreads.value[0]!.tags.filter(tag => commonIds.has(tag.id))
 })
 
-watch([activeFolder, isGlobalSearch], () => {
+watch([activeFolder, isGlobalSearch, selectedRecipientAddress, selectedMailboxScope], () => {
   clearThreadSelection()
   threadMergeFeedback.value = ''
   threadMergeError.value = ''
@@ -1048,7 +1102,6 @@ function threadListRowProps(thread: MessageThread, variant: 'inbox' | 'paper' | 
   }
 }
 
-const selectedThread = computed(() => folderThreads.value.find(thread => thread.id === selectedId.value))
 const { remember: rememberRecentThread } = useRecentMailThreads()
 watch(selectedThread, (thread) => {
   if (!thread || !selectedId.value || ['Screener', 'Trash'].includes(activeFolder.value)) return
@@ -1066,6 +1119,11 @@ const mailThreadActions = useMailThreadActions({
   activeFolder,
   selectedThread,
   selectedThreadIds,
+  isFilteredView,
+  fullThread: isShowingFullThread,
+  messageIdsForThreads: threadIds => [...new Set(selectableThreads.value
+    .filter(thread => threadIds.includes(thread.id))
+    .flatMap(thread => thread.messages.map(message => message.id)))],
   clearThreadSelection,
   keyboardCursorId: keyboardSelectionThreadId,
   refreshMessages,
@@ -1104,6 +1162,8 @@ const {
 const selectedThreadParticipants = computed(() => selectedThread.value ? threadParticipants(selectedThread.value) : [])
 const selectedMessage = computed(() => selectedThread.value?.latest)
 const chronologicalMessages = computed(() => [...(selectedThread.value?.messages ?? [])].sort((a, b) => a.timestamp.localeCompare(b.timestamp)))
+const activeSelectedThreadMessages = computed(() => (selectedThread.value?.messages ?? [])
+  .filter(message => !isFilteredView.value || message.folder !== 'Trash'))
 const threadSubjectEditor = useMailThreadSubject({
   selectedThread,
   chronologicalMessages,
@@ -1211,18 +1271,20 @@ const threadActionDockState = computed(() => ({
     options: bulkMoveOptions.value,
     open: threadMoveMenuOpen.value,
   },
-  tagPicker: canAssignTags.value && selectedThread.value
+  tagPicker: canAssignTags.value && selectedThread.value && activeSelectedThreadMessages.value.length
     ? {
         tags: workspaceTags.value,
-        assigned: selectedThread.value.tags,
-        messageIds: selectedThread.value.messages.map(message => message.id),
+        assigned: uniqueTags(activeSelectedThreadMessages.value.flatMap(message => message.tags)),
+        messageIds: activeSelectedThreadMessages.value.map(message => message.id),
         canManage: canManageTags.value,
+        excludeTrashed: isFilteredView.value,
       }
     : null,
   isSavingScreenerAction: isSavingScreenerAction.value,
   isSavingSetAside: isSavingSetAside.value,
   isSavingReplyLater: isSavingReplyLater.value,
   hasManualMerges: Boolean(selectedThread.value?.manualMergeIds.length),
+  showClassification: !isFilteredView.value,
   showTrash: ['Imbox', 'The Feed', 'Paper Trail', 'Reply Later', 'Set Aside'].includes(activeFolder.value),
   isTrashingThread: isTrashingThread.value,
 }))
@@ -1285,6 +1347,20 @@ watch(() => route.query.message, (messageParam) => {
   if (requestedMessageId !== message.id && import.meta.client) {
     void router.replace({ path: route.path, query: { ...route.query, message: message.id } })
   }
+})
+
+watch([selectedThread, isShowingFullThread], ([thread]) => {
+  if (!thread || !selectedId.value || thread.messages.some(message => message.id === activeThreadMessageId.value)) return
+  const requestedMessageId = typeof route.query.message === 'string' ? route.query.message : ''
+  const message = thread.messages.find(item => item.id === requestedMessageId) ?? thread.latest
+  resetThreadPresentation(message.id)
+  if (requestedMessageId !== message.id) {
+    void router.replace({ path: route.path, query: { ...route.query, message: message.id } })
+  }
+})
+
+watch(isShowingFullThread, (showFullThread) => {
+  if (showFullThread && selectedId.value) void loadThreadContent(selectedId.value)
 })
 
 watch(activeThreadMessageId, async (messageId) => {
@@ -1650,7 +1726,10 @@ function handleStackOutsideClick(event: PointerEvent) {
 function openOrFollowStackCard(isExpanded: boolean, stack: 'set-aside' | 'reply-later', thread: MessageThread) {
   if (isExpanded) {
     const folder = stack === 'set-aside' ? 'Set Aside' : 'Reply Later'
-    void router.push({ path: threadPath(folder, thread.id), query: { message: thread.latest.id } })
+    void router.push({
+      path: threadPath(folder, thread.id),
+      query: buildThreadRouteQuery(route.query, thread.latest.id, { returnToInbox: true }),
+    })
     return
   }
   if (stack === 'set-aside') {
@@ -1677,6 +1756,31 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', handleScreenerOutsideClick)
   window.removeEventListener('pointerdown', handleStackOutsideClick)
 })
+
+function updateRecipientFilter(event: Event) {
+  const address = (event.target as HTMLSelectElement).value
+  const query = { ...route.query }
+  delete query.fullThread
+  if (address) query.recipient = address
+  else delete query.recipient
+  void router.replace({ path: route.path, query })
+}
+
+function updateMailboxScope(event: Event) {
+  const scope = (event.target as HTMLSelectElement).value
+  const query = { ...route.query }
+  delete query.fullThread
+  if (scope) query.mailboxScope = scope
+  else delete query.mailboxScope
+  void router.replace({ path: route.path, query })
+}
+
+function setFullThreadVisible(visible: boolean) {
+  const query = { ...route.query }
+  if (visible) query.fullThread = '1'
+  else delete query.fullThread
+  void router.replace({ path: route.path, query })
+}
 
 async function importFixture() {
   isImportingFixture.value = true
@@ -1708,17 +1812,32 @@ function openMessage(message: InboxMessage, mailbox: Folder = message.folder, re
   resetThreadPresentation(message.id)
   const routeTarget = {
     path: threadPath(mailbox, message.threadId),
-    query: {
-      ...route.query,
-      ...(readTogetherIds ? { readTogether: readTogetherIds } : {}),
-      message: message.id,
-    },
+    query: buildThreadRouteQuery(route.query, message.id, { readTogetherIds }),
   }
   void (replaceHistory ? router.replace(routeTarget) : router.push(routeTarget))
 
+  const threadMessages = isShowingFullThread.value && selectedThread.value?.id === message.threadId
+    ? selectedThread.value.messages
+    : (inboxMessages.value ?? []).filter((item) => {
+        if (item.threadId !== message.threadId) return false
+        const belongsToFolder = mailbox === 'Set Aside'
+          ? item.folder === 'Imbox' && item.isSetAside
+          : mailbox === 'Reply Later'
+            ? item.isReplyLater
+            : mailbox === 'Imbox'
+              ? item.folder === 'Imbox' && !item.isSetAside && !item.isReplyLater
+              : item.folder === mailbox && !item.isReplyLater
+        if (!belongsToFolder) return false
+        if (selectedRecipientAddress.value && (item.isOutgoing || item.recipientAddress !== selectedRecipientAddress.value)) return false
+        if (selectedMailboxScope.value.startsWith('domain:')
+          && item.mailboxDomain !== selectedMailboxScope.value.slice('domain:'.length)) return false
+        if (selectedMailboxScope.value.startsWith('mailbox:')
+          && item.mailboxAddress !== selectedMailboxScope.value.slice('mailbox:'.length)) return false
+        return true
+      })
   const unread = mailbox === 'The Feed'
     ? [message].filter(item => !item.isRead)
-    : (inboxMessages.value ?? []).filter(item => item.folder === message.folder && item.threadId === message.threadId && !item.isRead)
+    : threadMessages.filter(item => !item.isRead)
   if (!unread.length) return
 
   void Promise.allSettled(unread.map(async (item) => {
@@ -1777,7 +1896,9 @@ function handleThreadAvatarClick(threadId: string, event: MouseEvent) {
 
 function setMessageRead(message: Pick<InboxMessage, 'id' | 'isRead'>, isRead: boolean) {
   message.isRead = isRead
-  // useFetch keeps a shallow array in this page, so replace it to refresh computed thread counts.
+  // Full-thread views contain copies; update the source row too so list counts stay in sync.
+  const sourceMessage = inboxMessages.value?.find(item => item.id === message.id)
+  if (sourceMessage) sourceMessage.isRead = isRead
   inboxMessages.value = [...(inboxMessages.value ?? [])]
 }
 
@@ -1791,6 +1912,12 @@ function navigateToFolder(folder: Folder) {
 async function setAsideThread(isSetAside: boolean) {
   const message = activeThreadMessage.value || selectedMessage.value
   if (!message || isSavingSetAside.value) return
+
+  if (isFilteredView.value && selectedThread.value) {
+    const saved = await applyBulkAction('set-aside', { enabled: isSetAside }, [selectedThread.value.id], false, selectedThread.value.messages.map(item => item.id))
+    if (saved) void router.push(mailboxPath(isSetAside ? 'Set Aside' : 'Imbox'))
+    return
+  }
 
   isSavingSetAside.value = true
   classificationActionError.value = ''
@@ -1819,6 +1946,12 @@ async function setAsideThread(isSetAside: boolean) {
 async function setReplyLater(isReplyLater: boolean) {
   const message = activeThreadMessage.value || selectedMessage.value
   if (!message || isSavingReplyLater.value) return
+
+  if (isFilteredView.value && selectedThread.value) {
+    const saved = await applyBulkAction('reply-later', { enabled: isReplyLater }, [selectedThread.value.id], false, selectedThread.value.messages.map(item => item.id))
+    if (saved) void router.push(mailboxPath(isReplyLater ? 'Reply Later' : activeFolder.value))
+    return
+  }
 
   isSavingReplyLater.value = true
   classificationActionError.value = ''
@@ -1899,14 +2032,16 @@ async function retryInboxLoad() {
 }
 
 function closeMessage() {
-  if (openedFromList.value) {
+  const returnToInbox = route.query.returnToInbox === '1'
+  if (openedFromList.value && !returnToInbox) {
     openedFromList.value = false
     void router.back()
     return
   }
 
-  const query = route.query.q ? { q: route.query.q } : {}
-  void router.replace({ path: mailboxPath(activeFolder.value), query })
+  openedFromList.value = false
+  const query = buildInboxReturnQuery(route.query)
+  void router.replace({ path: mailboxPath(returnToInbox ? 'Imbox' : activeFolder.value), query })
 }
 
 useSeoMeta({
