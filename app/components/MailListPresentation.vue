@@ -105,7 +105,7 @@
   <div v-else class="empty-list">
     <svg class="empty-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="14" cy="14" r="8.5" /><path d="m20 20 6 6" /></svg>
     <strong>{{ $t(activeFolder === 'Screener' ? 'mail.emptyScreenerTitle' : activeFolder === 'Trash' ? 'mail.emptyTrashTitle' : activeFolder === 'Set Aside' ? 'mail.emptySetAsideTitle' : activeFolder === 'Reply Later' ? 'mail.emptyReplyLaterTitle' : 'mail.emptyFolderTitle') }}</strong>
-    <span>{{ $t(searchQuery ? 'mail.emptySearchHint' : activeFolder === 'Screener' ? 'mail.emptyScreenerHint' : activeFolder === 'Trash' ? 'mail.emptyTrashHint' : activeFolder === 'Set Aside' ? 'mail.emptySetAsideHint' : activeFolder === 'Reply Later' ? 'mail.emptyReplyLaterHint' : 'mail.emptyFolderHint') }}</span>
+    <span>{{ $t(emptyInboxFilters ? 'mail.emptyInboxFilters' : searchQuery ? 'mail.emptySearchHint' : activeFolder === 'Screener' ? 'mail.emptyScreenerHint' : activeFolder === 'Trash' ? 'mail.emptyTrashHint' : activeFolder === 'Set Aside' ? 'mail.emptySetAsideHint' : activeFolder === 'Reply Later' ? 'mail.emptyReplyLaterHint' : 'mail.emptyFolderHint') }}</span>
     <button v-if="isDevelopment && activeFolder === 'Imbox' && !searchQuery" class="fixture-button" type="button" :disabled="isImportingFixture" @click="$emit('import-fixture')">
       {{ isImportingFixture ? $t('mail.importFixture') : $t('mail.loadFixture') }}
     </button>
@@ -123,6 +123,7 @@ import type { MailboxKey } from '~/utils/mailbox-routing'
 type Message = {
   id: string
   threadId: string
+  conversationId: string
   threadSubject: string | null
   manualMergeIds: string[]
   tags: WorkspaceTag[]
@@ -142,12 +143,14 @@ type Message = {
   isReplyLater: boolean
   isOutgoing: boolean
   recipient: string
+  recipientAddress: string
+  mailboxAddress: string
   mailboxDomain: string
   initials: string
   color: string
   body?: string
   htmlBody?: string
-  attachments: { id: string, filename: string, sizeBytes: number }[]
+  attachments: { id: string, filename: string, mimeType: string, sizeBytes: number }[]
 }
 
 type MessageThread = {
@@ -183,6 +186,7 @@ const props = defineProps<{
   isDevelopment: boolean
   isImportingFixture: boolean
   fixtureError: string
+  emptyInboxFilters: boolean
   threadListRowProps: (thread: MessageThread, variant: 'inbox' | 'paper' | 'other-folder') => Record<string, unknown>
   threadAvatarFor: (message: Message) => { avatarUrl?: string | null, logoUrl?: string | null }
   relativeMailDate: (timestamp: string) => string
@@ -206,7 +210,7 @@ const {
   searchError, searchHasMore, globalSearchThreads, newThreads, previouslySeenThreads,
   visibleThreads, visibleFeedEditions, canSelectThreads, threadSelectionMode,
   selectedItemIds, keyboardSelectionThreadId, isDevelopment, isImportingFixture,
-  fixtureError, threadListRowProps, threadAvatarFor, relativeMailDate, absoluteMailDate,
+  fixtureError, emptyInboxFilters, threadListRowProps, threadAvatarFor, relativeMailDate, absoluteMailDate,
   folderLabel,
 } = toRefs(props)
 </script>

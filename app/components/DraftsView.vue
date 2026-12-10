@@ -14,8 +14,8 @@
       <div v-else-if="loading" class="drafts-state" role="status">{{ $t('drafts.loading') }}</div>
       <div v-else-if="!drafts.length" class="drafts-empty">
         <h2>{{ $t('drafts.emptyTitle') }}</h2>
-        <p>{{ $t('drafts.emptyDescription') }}</p>
-        <button class="drafts-primary" type="button" @click="startNewDraft">{{ $t('drafts.writeMessage') }}</button>
+        <p>{{ $t(canWriteMail ? 'drafts.emptyDescription' : 'drafts.readOnlyEmpty') }}</p>
+        <button v-if="canWriteMail" class="drafts-primary" type="button" @click="startNewDraft">{{ $t('drafts.writeMessage') }}</button>
       </div>
       <ul v-else class="drafts-list" :aria-label="$t('drafts.listLabel')">
         <li v-for="draft in drafts" :key="draft.id" class="draft-row">
@@ -28,17 +28,53 @@
             </span>
             <time class="draft-date" :datetime="draft.updatedAt">{{ formatDate(draft.updatedAt) }}</time>
           </button>
-          <NTooltip :content="$t('drafts.delete')">
+          <NTooltip v-if="canWriteMail" :content="$t('drafts.delete')">
             <button class="draft-delete" type="button" :aria-label="$t('drafts.deleteNamed', { subject: draft.subject || $t('drafts.noSubject') })" :disabled="deletingId === draft.id" @click="askDelete(draft)">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5.5h13m-11.5 0 .7 11h8.6l.7-11M7.5 5.5V3.8h5v1.7m-3.5 3v5m2-5v5" /></svg>
             </button>
           </NTooltip>
         </li>
       </ul>
+      <p v-if="!canWriteMail && drafts.length" class="drafts-read-only-note" role="status">{{ $t('drafts.readOnly') }}</p>
     </section>
 
+    <NDialog
+      :open="Boolean(readOnlyDraft)"
+      :title="readOnlyDraft?.subject || $t('drafts.noSubject')"
+      :description="$t('drafts.readOnly')"
+      :show-close="false"
+      :_dialog-content="{ class: 'classification-dialog draft-read-only-card' }"
+      @update:open="(open: boolean) => { if (!open) readOnlyDraft = null }"
+    >
+      <template #content>
+        <article v-if="readOnlyDraft" class="draft-read-only-content-shell">
+          <header class="draft-read-only-header">
+            <div>
+              <p class="draft-read-only-kicker">{{ $t('drafts.readOnly') }}</p>
+              <NDialogTitle id="draft-read-only-title" class="draft-read-only-title">{{ readOnlyDraft.subject || $t('drafts.noSubject') }}</NDialogTitle>
+            </div>
+            <NDialogClose as-child>
+              <button class="draft-read-only-close" type="button" :aria-label="$t('composer.closeComposer')">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" /></svg>
+              </button>
+            </NDialogClose>
+          </header>
+          <NDialogDescription class="sr-only">{{ $t('drafts.readOnly') }}</NDialogDescription>
+          <dl>
+            <div><dt>{{ $t('composer.to') }}</dt><dd>{{ readOnlyDraft.to || $t('drafts.noRecipients') }}</dd></div>
+            <div v-if="readOnlyDraft.cc"><dt>{{ $t('composer.cc') }}</dt><dd>{{ readOnlyDraft.cc }}</dd></div>
+            <div v-if="readOnlyDraft.bcc"><dt>{{ $t('composer.bcc') }}</dt><dd>{{ readOnlyDraft.bcc }}</dd></div>
+          </dl>
+          <DraftReadOnlyContent :nodes="readOnlyContent" />
+          <ul v-if="readOnlyDraft.attachments.some(attachment => attachment.disposition === 'attachment')" class="draft-read-only-attachments" :aria-label="$t('composer.attachments')">
+            <li v-for="attachment in readOnlyDraft.attachments.filter(item => item.disposition === 'attachment')" :key="attachment.id">{{ attachment.filename }} · {{ formatSize(attachment.sizeBytes) }}</li>
+          </ul>
+        </article>
+      </template>
+    </NDialog>
+
     <OutgoingComposer
-      v-if="composeOpen"
+      v-if="canWriteMail && composeOpen"
       :open="composeOpen"
       :draft-id="selectedDraftId"
       @update:open="onComposerOpenChange"
@@ -72,6 +108,7 @@
 </template>
 
 <script setup lang="ts">
+import { draftReadOnlyContent } from '~/utils/draft-read-only-content'
 type DraftSummary = {
   id: string
   to: string
@@ -82,9 +119,19 @@ type DraftSummary = {
   updatedAt: string
   attachmentCount: number
 }
+type ReadOnlyDraft = {
+  to: string
+  cc: string
+  bcc: string
+  subject: string
+  id: string
+  content: unknown
+  attachments: { id: string, filename: string, sizeBytes: number, disposition: 'attachment' | 'inline' }[]
+}
 
 const { $t } = useI18n()
 const { locale } = useI18nLocale()
+const canWriteMail = useMailWriteAccess()
 
 const drafts = ref<DraftSummary[]>([])
 const loading = ref(true)
@@ -93,6 +140,14 @@ const composeOpen = ref(false)
 const selectedDraftId = ref<string | null>(null)
 const draftToDelete = ref<DraftSummary | null>(null)
 const deletingId = ref('')
+const readOnlyDraft = ref<ReadOnlyDraft | null>(null)
+const readOnlyContent = computed(() => readOnlyDraft.value
+  ? draftReadOnlyContent(readOnlyDraft.value.content, readOnlyDraft.value.id, readOnlyDraft.value.attachments)
+  : [])
+
+watch(canWriteMail, (allowed) => {
+  if (!allowed) composeOpen.value = false
+})
 
 async function loadDrafts() {
   loading.value = true
@@ -108,14 +163,29 @@ async function loadDrafts() {
   }
 }
 
-function openDraft(id: string) {
+async function openDraft(id: string) {
+  if (!canWriteMail.value) {
+    try {
+      readOnlyDraft.value = await $fetch<ReadOnlyDraft>(`/api/outgoing-drafts/${encodeURIComponent(id)}`)
+    } catch (cause) {
+      error.value = cause && typeof cause === 'object' && 'data' in cause && (cause as { data?: { statusMessage?: string } }).data?.statusMessage
+        ? (cause as { data: { statusMessage: string } }).data.statusMessage
+        : $t('drafts.loadError')
+    }
+    return
+  }
   selectedDraftId.value = id
   composeOpen.value = true
 }
 
 function startNewDraft() {
+  if (!canWriteMail.value) return
   selectedDraftId.value = null
   composeOpen.value = true
+}
+
+function formatSize(bytes: number) {
+  return bytes < 1024 ? `${bytes} o` : `${(bytes / 1024).toFixed(1)} Ko`
 }
 
 function onComposerOpenChange(open: boolean) {
@@ -218,6 +288,19 @@ onUnmounted(() => window.removeEventListener('keydown', onDeleteShortcut, true))
 .drafts-empty h2 { color: var(--ink); font-size: 20px; }
 .drafts-primary, .drafts-error button { margin-top: 8px; padding: 10px 15px; border: 1px solid var(--violet); border-radius: 9px; background: var(--violet); color: white; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
 .drafts-error { color: #aa3d37; }
+.drafts-read-only-note { margin: 18px 0 0; color: var(--muted); font-size: 13px; }
+.draft-read-only-content-shell { display: grid; width: min(100%, 720px); max-height: min(80vh, 800px); gap: 18px; overflow: auto; padding: 24px; }
+.draft-read-only-header { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
+.draft-read-only-title { margin: 0; color: var(--ink); font-size: 22px; }
+.draft-read-only-kicker { margin: 0 0 5px; color: var(--quiet); font-size: 12px; }
+.draft-read-only-close { display: grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: transparent; color: var(--ink); cursor: pointer; }
+.draft-read-only-close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-width: 1.7; }
+.draft-read-only-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.draft-read-only-content-shell dl { display: grid; gap: 8px; margin: 0; }
+.draft-read-only-content-shell dl div { display: grid; grid-template-columns: 54px 1fr; gap: 10px; }
+.draft-read-only-content-shell dt { color: var(--quiet); }
+.draft-read-only-content-shell dd { min-width: 0; margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.draft-read-only-attachments { display: grid; gap: 6px; margin: 0; padding-left: 20px; color: var(--muted); }
 @media (max-width: 640px) {
   .drafts-page { padding: 18px 12px 30px; }
   .drafts-view { padding: 22px 14px; border-radius: 15px; }

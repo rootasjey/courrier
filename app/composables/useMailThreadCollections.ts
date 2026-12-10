@@ -8,10 +8,15 @@ type CollectionTag = {
 type CollectionMessage<Tag extends CollectionTag> = {
   id: string
   threadId: string
+  conversationId?: string
   folder: string
+  mailboxDomain?: string
+  mailboxAddress?: string
   isSetAside: boolean
   isReplyLater: boolean
   isRead: boolean
+  isOutgoing?: boolean
+  recipientAddress?: string
   timestamp: string
   threadSubject: string | null
   subject: string
@@ -67,15 +72,52 @@ export function useMailThreadCollections<
   activeFolder: ComputedRef<MailboxKey>
   search: ComputedRef<string>
   selectedTagId: ComputedRef<string>
+  selectedRecipientAddress: ComputedRef<string>
+  selectedMailboxScope: ComputedRef<string>
+  showFullThread: ComputedRef<boolean>
+  selectedThreadId: ComputedRef<string>
 }) {
+  const matchesActiveFilters = (message: Message) => {
+    const recipient = options.selectedRecipientAddress.value
+    if (recipient && (message.isOutgoing || message.recipientAddress !== recipient)) return false
+    const scope = options.selectedMailboxScope.value
+    if (!scope) return true
+    const separator = scope.indexOf(':')
+    const kind = scope.slice(0, separator)
+    const value = scope.slice(separator + 1)
+    if (kind === 'domain') return message.mailboxDomain?.toLocaleLowerCase('en-US') === value
+    if (kind === 'mailbox') return message.mailboxAddress?.toLocaleLowerCase('en-US') === value
+    return true
+  }
+
   const folderMessages = computed(() => options.messages.value.filter((message) => {
-    if (options.activeFolder.value === 'Set Aside') return message.folder === 'Imbox' && message.isSetAside
-    if (options.activeFolder.value === 'Reply Later') return message.isReplyLater
-    if (options.activeFolder.value === 'Imbox') return message.folder === 'Imbox' && !message.isSetAside && !message.isReplyLater
-    return message.folder === options.activeFolder.value && !message.isReplyLater
+    const belongsToFolder = options.activeFolder.value === 'Set Aside'
+      ? message.folder === 'Imbox' && message.isSetAside
+      : options.activeFolder.value === 'Reply Later'
+        ? message.isReplyLater
+        : options.activeFolder.value === 'Imbox'
+          ? message.folder === 'Imbox' && !message.isSetAside && !message.isReplyLater
+          : message.folder === options.activeFolder.value && !message.isReplyLater
+    if (!belongsToFolder) return false
+    return matchesActiveFilters(message)
   }))
 
   const folderThreads = computed(() => groupMessages(folderMessages.value))
+  const selectedThread = computed(() => {
+    const threadId = options.selectedThreadId.value
+    if (!threadId) return undefined
+    if (options.showFullThread.value) {
+      const selectedMessage = options.messages.value.find(message => message.threadId === threadId)
+      const conversationId = selectedMessage?.conversationId
+      if (conversationId) {
+        const messages = options.messages.value
+          .filter(message => message.conversationId === conversationId)
+          .map(message => ({ ...message, threadId }))
+        return groupMessages(messages)[0]
+      }
+    }
+    return folderThreads.value.find(thread => thread.id === threadId)
+  })
 
   const visibleThreads = computed(() => {
     const query = options.search.value.trim().toLocaleLowerCase('fr')
@@ -100,17 +142,18 @@ export function useMailThreadCollections<
     : feedEditions.value)
 
   const setAsideThreads = computed(() => groupMessages(options.messages.value.filter(message =>
-    message.folder === 'Imbox' && message.isSetAside,
+    message.folder === 'Imbox' && message.isSetAside && matchesActiveFilters(message),
   )).filter(thread => !options.selectedTagId.value || thread.tags.some(tag => tag.id === options.selectedTagId.value))
     .sort((a, b) => b.latest.timestamp.localeCompare(a.latest.timestamp)))
 
-  const replyLaterThreads = computed(() => groupMessages(options.messages.value.filter(message => message.isReplyLater))
+  const replyLaterThreads = computed(() => groupMessages(options.messages.value.filter(message => message.isReplyLater && matchesActiveFilters(message)))
     .filter(thread => !options.selectedTagId.value || thread.tags.some(tag => tag.id === options.selectedTagId.value))
     .sort((a, b) => b.latest.timestamp.localeCompare(a.latest.timestamp)))
 
   return {
     folderMessages,
     folderThreads,
+    selectedThread,
     visibleThreads,
     feedEditions,
     visibleFeedEditions,

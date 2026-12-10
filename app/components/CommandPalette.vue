@@ -218,6 +218,7 @@ const commandContext = useState<CommandContext>('courrier-palette-context', () =
 const { threads: recentThreads } = useRecentMailThreads()
 const screenerClearRequest = useState('courrier-screener-clear-request', () => 0)
 const accountSession = useState<{ isPlatformAdmin: boolean } | null>('courrier-account-session', () => null)
+const canWriteMail = useMailWriteAccess()
 const paletteFeedback = useState('courrier-palette-feedback', () => '')
 const paletteError = useState('courrier-palette-error', () => '')
 const trashConfirmationOpen = ref(false)
@@ -244,10 +245,10 @@ const navigationItems = computed<PaletteItem[]>(() => [
 ])
 const actionItems = computed<PaletteItem[]>(() => {
   const { source, threadIds } = commandContext.value
-  const compose: PaletteItem = { id: 'compose', label: $t('palette.newMessage'), description: $t('palette.newMessageDescription'), icon: icon('M4 14.5 14.8 3.7a1.7 1.7 0 0 1 2.4 2.4L6.4 16.9 3 17.5l.6-3Z M11.5 5.5l3 3'), shortcut: source === 'Screener' ? undefined : 'C', kind: 'action', action: 'compose' }
+  const compose: PaletteItem | null = canWriteMail.value ? { id: 'compose', label: $t('palette.newMessage'), description: $t('palette.newMessageDescription'), icon: icon('M4 14.5 14.8 3.7a1.7 1.7 0 0 1 2.4 2.4L6.4 16.9 3 17.5l.6-3Z M11.5 5.5l3 3'), shortcut: source === 'Screener' ? undefined : 'C', kind: 'action', action: 'compose' } : null
   if (source === 'Screener') {
     return [
-      compose,
+      ...(compose ? [compose] : []),
       ...(commandContext.value.screenerPendingCount > 0 ? [{
         id: 'clear-screener',
         label: $t('mail.clearAll'),
@@ -259,8 +260,8 @@ const actionItems = computed<PaletteItem[]>(() => {
       }] : []),
     ]
   }
-  if (!threadIds.length || !['Imbox', 'The Feed', 'Paper Trail', 'Reply Later', 'Set Aside'].includes(source)) return [compose]
-  const items: PaletteItem[] = [compose,
+  if (!threadIds.length || !['Imbox', 'The Feed', 'Paper Trail', 'Reply Later', 'Set Aside'].includes(source)) return compose ? [compose] : []
+  const items: PaletteItem[] = [...(compose ? [compose] : []),
     { id: 'mark-seen', label: $t('bulk.markSeen'), description: $t('palette.markSeenDescription'), icon: icon('m4.5 10.5 3.2 3.2 7-7'), kind: 'action', action: 'mail', mailAction: 'mark-seen' },
   ]
   if (source === 'Reply Later') items.push({ id: 'reply-later-off', label: $t('bulk.removeReplyLater'), description: $t('palette.replyLaterRemoveDescription'), icon: icon('M5 5l10 10M15 5 5 15'), kind: 'action', action: 'mail', mailAction: 'reply-later', enabled: false })
@@ -395,6 +396,7 @@ function close() { emit('update:open', false) }
 
 async function runCommand(item: PaletteItem) {
   if (item.action === 'compose') {
+    if (!canWriteMail.value) return
     close()
     composeRequest.value += 1
     return
