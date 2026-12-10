@@ -27,3 +27,28 @@ The configured `translationPayloads.mode: 'source'`, bounded cache,
 build-versioned `apiBaseUrl`, and `/_locales/**` no-store response policy are
 part of the Cloudflare Worker loading setup. Keep these settings intact when
 changing the translation layout.
+
+## Loading check
+
+To compare the complete JSON served for every generated page and both locales
+with the merged source files, first start the local Nuxt server:
+
+```sh
+npm run dev -- --host 127.0.0.1 --port 3030
+```
+
+Then, in another terminal, run:
+
+```sh
+npm run check:i18n -- http://127.0.0.1:3030
+```
+
+The check compares each page payload with the global domain files plus its
+page-specific file, checks French/English key and interpolation parity,
+verifies configured shared-route links and the `no-store` header, and checks
+missing-key behavior. Courrier does not configure `fallbackLocale` globally or
+per locale; the module therefore returns the missing key itself, and does not
+silently substitute another language. The check exercises this fallback rule
+through the module's public core API. It validates local development loading;
+the Cloudflare preset build remains a separate check, and no production Worker
+or remote Cloudflare resource is contacted.
