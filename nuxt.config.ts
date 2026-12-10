@@ -49,6 +49,14 @@ export default defineNuxtConfig({
     ],
     defaultLocale: "fr",
     translationDir: "locales",
+    // Keep global dictionaries split by domain; page files in translationDir
+    // are merged afterward and therefore keep their existing override priority.
+    additionalTranslationDirs: [
+      "locales/domains/core",
+      "locales/domains/mail",
+      "locales/domains/workspace",
+      "locales/domains/admin",
+    ],
     // Cloudflare Workers cannot read the generated public tree from disk.
     // Keep Edge assets compact and bound the per-worker route/locale cache.
     translationPayloads: { mode: 'source' },
