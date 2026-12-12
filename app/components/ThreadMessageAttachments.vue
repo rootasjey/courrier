@@ -131,3 +131,45 @@ function formatAttachmentSize(bytes: number) {
   return `${Math.max(1, Math.round(bytes / 1024))} ${isEnglish ? 'KB' : 'Ko'}`
 }
 </script>
+
+<style scoped>
+.thread-attachment-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 170px));
+  align-items: start;
+  gap: 14px;
+}
+
+.thread-attachments-open {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.thread-attachments-open:hover { text-decoration: underline; text-underline-offset: 3px; }
+.thread-attachments-open:focus-visible { border-radius: 5px; outline: 2px solid var(--accent); outline-offset: 3px; }
+.thread-attachments-open > :first-child { font-size: 16px; }
+.thread-attachments-open > :last-child { margin-left: 2px; font-size: 14px; }
+
+@media (max-width: 700px) {
+  .thread-attachment-preview-grid { grid-template-columns: repeat(2, minmax(0, 170px)); gap: 12px; }
+}
+
+@media (max-width: 380px) {
+  .thread-attachment-preview-grid { grid-template-columns: minmax(0, 170px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-attachments-open { transition: none; }
+}
+</style>

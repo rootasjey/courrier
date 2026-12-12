@@ -1,33 +1,5 @@
-.thread-attachment-preview-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 170px));
-  align-items: start;
-  gap: 14px;
-}
-
 .thread-attachment-preview-grid .thread-attachment-card,
 .thread-attachment-dialog-grid .thread-attachment-card { width: 100%; }
-
-.thread-attachments-open {
-  display: inline-flex;
-  min-height: 38px;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  padding: 0 2px;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.thread-attachments-open:hover { text-decoration: underline; text-underline-offset: 3px; }
-.thread-attachments-open:focus-visible { border-radius: 5px; outline: 2px solid var(--accent); outline-offset: 3px; }
-.thread-attachments-open > :first-child { font-size: 16px; }
-.thread-attachments-open > :last-child { margin-left: 2px; font-size: 14px; }
 
 .dialog-content.thread-attachments-dialog {
   position: fixed;
@@ -70,7 +42,6 @@
 .thread-attachment-dialog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(142px, 170px)); align-items: start; gap: 16px; }
 
 @media (max-width: 700px) {
-  .thread-attachment-preview-grid { grid-template-columns: repeat(2, minmax(0, 170px)); gap: 12px; }
   .dialog-content.thread-attachments-dialog { position: fixed !important; inset: auto 0 0 !important; width: 100vw !important; max-width: 100vw !important; max-height: min(86dvh, 760px); transform: none !important; border-right: 0; border-bottom: 0; border-left: 0; border-radius: 19px 19px 0 0; }
   .thread-attachments-dialog-header { padding: 19px 17px 14px; }
   .thread-attachments-dialog-title { font-size: 18px; }
@@ -78,12 +49,4 @@
   .thread-attachments-download-scope { grid-column: 2; }
   .thread-attachments-dialog-content { max-height: min(54dvh, calc(86dvh - 225px)); gap: 18px; padding: 17px 16px max(20px, env(safe-area-inset-bottom)); }
   .thread-attachment-dialog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 10px; }
-}
-
-@media (max-width: 380px) {
-  .thread-attachment-preview-grid { grid-template-columns: minmax(0, 170px); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .thread-attachments-open { transition: none; }
 }
