@@ -63,7 +63,7 @@
                   <span>{{ $t('tags.name') }}</span>
                   <input :id="`tag-name-${tag.id}`" v-model="tagDrafts[tag.id]" maxlength="40" autocomplete="off">
                 </label>
-                <WorkspaceTagColorPicker v-model="tagColorDrafts[tag.id]" :label="$t('tags.color')" />
+                <WorkspaceTagColorPicker v-model="tagColorDrafts[tag.id]" :label="$t('tags.color')" inline-editor />
                 <div class="workspace-tag-quick-actions">
                   <button class="workspace-tag-cancel-button" type="button" @click="cancelTagEdit(tag)">{{ $t('tags.cancel') }}</button>
                   <button class="workspace-tag-create-button" type="submit" :disabled="!hasTagDraftChanges(tag) || saving || !tagDrafts[tag.id]?.trim()">
