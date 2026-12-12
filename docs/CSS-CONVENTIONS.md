@@ -31,8 +31,10 @@ sans lien. Les variables de thème viennent de `themes.css` ; les composants
 doivent continuer à les utiliser plutôt que de dupliquer leurs valeurs.
 
 La première migration place dans `WorkspaceTagColorPicker.vue` le fieldset, la
-légende, les pastilles, les états sélectionné/focus et l'espacement sur petit
-écran du sélecteur de couleur des tags. Les variables de palette
+légende, les pastilles, les états sélectionné/focus, l'espacement sur petit
+écran et le variant d'édition du sélecteur de couleur des tags. Le parent fournit
+explicitement le variant d'édition pour conserver son décalage vertical de 1 px.
+Les variables de palette
 (`.tag-color-*`) restent globales, car les cartes de mails et les contrôles de
 tags des fils les utilisent aussi. Le reste de `workspace-tags.css` reste global
 pour la composition de la page, l'éditeur intégré, les tags et les menus/popovers,

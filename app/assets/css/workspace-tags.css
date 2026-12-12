@@ -266,7 +266,6 @@
 .workspace-tag-actions-menu button > span { font-size: 15px; }
 
 .workspace-tag-inline-editor { width: 100%; }
-.workspace-tag-inline-editor > .workspace-tag-color-picker { padding-top: 1px; }
 .workspace-tag-inline-editor .workspace-tag-quick-actions { justify-content: end; }
 
 .workspace-tags-empty-row { display: block; width: 100%; padding: 18px 0; color: var(--muted); font-size: 13px; }

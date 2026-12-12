@@ -1,5 +1,5 @@
 <template>
-  <fieldset class="workspace-tag-color-picker">
+  <fieldset class="workspace-tag-color-picker" :class="{ 'is-inline-editor': inlineEditor }">
     <legend>{{ label }} <span>· {{ $t(`tags.colors.${modelValue}`) }}</span></legend>
     <div class="workspace-tag-color-options">
       <NTooltip v-for="color in colors" :key="color" :content="$t(`tags.colors.${color}`)">
@@ -21,7 +21,7 @@
 <script setup lang="ts">
 const colors = ['rose', 'violet', 'amber', 'teal', 'green', 'blue'] as const
 const { $t } = useI18n()
-defineProps<{ label: string }>()
+defineProps<{ label: string, inlineEditor?: boolean }>()
 const modelValue = defineModel<typeof colors[number]>({ required: true })
 </script>
 
@@ -32,6 +32,8 @@ const modelValue = defineModel<typeof colors[number]>({ required: true })
   padding: 0;
   border: 0;
 }
+
+.workspace-tag-color-picker.is-inline-editor { padding-top: 1px; }
 
 .workspace-tag-color-picker legend {
   margin-bottom: 8px;
