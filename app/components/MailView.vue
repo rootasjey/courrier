@@ -40,31 +40,16 @@
           <span v-if="!isGlobalSearch && ['Imbox', 'Paper Trail'].includes(activeFolder)" class="heading-count">{{ visibleThreads.length }}</span>
         </h1>
         <p v-if="activeFolder === 'Imbox' && !isGlobalSearch" class="list-kicker">{{ $t('mail.recentlyReceived') }}</p>
-        <label v-if="activeFolder === 'Imbox' && !isGlobalSearch && (accessibleMailboxes.length || selectedMailboxScope)" class="mailbox-filter">
-          <span>{{ $t('mail.filterByMailbox') }}</span>
-          <select :value="selectedMailboxScope" @change="updateMailboxScope">
-            <option value="">{{ $t('mail.allAccessibleMailboxes') }}</option>
-            <option v-if="selectedMailboxScope && !hasSelectedMailboxOption" :value="selectedMailboxScope">{{ selectedMailboxScope }}</option>
-            <optgroup :label="$t('mail.domains')">
-              <option v-for="domain in accessibleDomains" :key="domain" :value="`domain:${domain}`">{{ domain }}</option>
-            </optgroup>
-            <optgroup :label="$t('mail.mailboxes')">
-              <option v-for="mailbox in accessibleMailboxes" :key="mailbox.address" :value="`mailbox:${mailbox.address}`">{{ mailbox.address }}</option>
-            </optgroup>
-          </select>
-        </label>
-        <label v-if="activeFolder === 'Imbox' && !isGlobalSearch && (accessibleRecipientAddresses.length || selectedRecipientAddress)" class="recipient-filter">
-          <span>{{ $t('mail.filterByRecipient') }}</span>
-          <select :value="selectedRecipientAddress" @change="updateRecipientFilter">
-            <option value="">{{ $t('mail.allRecipients') }}</option>
-            <option v-if="selectedRecipientAddress && !accessibleRecipientAddresses.includes(selectedRecipientAddress)" :value="selectedRecipientAddress">{{ selectedRecipientAddress }}</option>
-            <option v-for="address in accessibleRecipientAddresses" :key="address" :value="address">{{ address }}</option>
-          </select>
-        </label>
-        <p v-if="activeFolder === 'Imbox' && !isGlobalSearch && accessibleMailboxesError" class="mailbox-filter-error" role="alert">
-          {{ $t('mail.mailboxFilterLoadError') }}
-          <button type="button" @click="refreshAccessibleMailboxes()">{{ $t('mail.retry') }}</button>
-        </p>
+        <InboxFilters
+          v-if="activeFolder === 'Imbox' && !isGlobalSearch && (accessibleMailboxes.length || accessibleMailboxesError || selectedMailboxScope || selectedRecipientAddress)"
+          :mailboxes="accessibleMailboxes"
+          :selected-mailbox-scope="selectedMailboxScope"
+          :selected-recipient-address="selectedRecipientAddress"
+          :load-error="Boolean(accessibleMailboxesError)"
+          @update:mailbox-scope="updateMailboxScope"
+          @update:recipient="updateRecipientFilter"
+          @retry="refreshAccessibleMailboxes()"
+        />
         <p v-if="isFilteredView" class="filter-action-scope" role="note">{{ $t('mail.filteredActionScope') }}</p>
         <p v-if="activeFolder === 'Screener'" class="screener-intro">{{ $t('mail.screenerIntro') }}</p>
       </header>
@@ -679,11 +664,6 @@ const { data: accessibleMailboxesData, error: accessibleMailboxesError, refresh:
   default: () => ({ mailboxes: [] }),
 })
 const accessibleMailboxes = computed(() => accessibleMailboxesData.value?.mailboxes ?? [])
-const accessibleDomains = computed(() => [...new Set(accessibleMailboxes.value.map(mailbox => mailbox.domain))])
-const accessibleRecipientAddresses = computed(() => accessibleMailboxes.value.map(mailbox => mailbox.address))
-const hasSelectedMailboxOption = computed(() => accessibleMailboxes.value.some(mailbox =>
-  `domain:${mailbox.domain}` === selectedMailboxScope.value || `mailbox:${mailbox.address}` === selectedMailboxScope.value,
-))
 const { data: workspaceTagState, refresh: refreshWorkspaceTagState } = await useFetch<{ canManage: boolean, canAssign: boolean, tags: WorkspaceTag[] }>('/api/tags', {
   default: () => ({ canManage: false, canAssign: false, tags: [] }),
 })
@@ -1679,8 +1659,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', handleStackOutsideClick)
 })
 
-function updateRecipientFilter(event: Event) {
-  const address = (event.target as HTMLSelectElement).value
+function updateRecipientFilter(address: string) {
   const query = { ...route.query }
   delete query.fullThread
   if (address) query.recipient = address
@@ -1688,8 +1667,7 @@ function updateRecipientFilter(event: Event) {
   void router.replace({ path: route.path, query })
 }
 
-function updateMailboxScope(event: Event) {
-  const scope = (event.target as HTMLSelectElement).value
+function updateMailboxScope(scope: string) {
   const query = { ...route.query }
   delete query.fullThread
   if (scope) query.mailboxScope = scope
