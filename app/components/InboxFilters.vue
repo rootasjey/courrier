@@ -12,7 +12,7 @@
           :_combobox-input="{ placeholder: $t('mail.searchFilterOptions'), autocomplete: 'off' }"
           :_combobox-list="{ align: 'start', side: 'bottom', sideOffset: 6, class: 'inbox-filter-list z-[120]' }"
           :_combobox-viewport="{ class: 'inbox-filter-viewport' }"
-          :_combobox-trigger="{ class: 'inbox-filter-trigger', trailing: 'i-lucide-chevron-down', ariaLabel: $t('mail.filterByMailbox') }"
+          :_combobox-trigger="{ class: 'inbox-filter-trigger', trailing: 'i-lucide-chevron-down', ariaLabel: $t('mail.filterByMailboxCurrent', { value: selectedMailboxOption?.label ?? '' }) }"
           :_combobox-item="{ class: 'inbox-filter-item' }"
           :text-empty="$t('mail.noFilterOptionsFound')"
           @update:model-value="emit('update:mailboxScope', $event?.value ?? '')"
@@ -34,7 +34,7 @@
           :_combobox-input="{ placeholder: $t('mail.searchFilterOptions'), autocomplete: 'off' }"
           :_combobox-list="{ align: 'start', side: 'bottom', sideOffset: 6, class: 'inbox-filter-list z-[120]' }"
           :_combobox-viewport="{ class: 'inbox-filter-viewport' }"
-          :_combobox-trigger="{ class: 'inbox-filter-trigger', trailing: 'i-lucide-chevron-down', ariaLabel: $t('mail.filterByRecipient') }"
+          :_combobox-trigger="{ class: 'inbox-filter-trigger', trailing: 'i-lucide-chevron-down', ariaLabel: $t('mail.filterByRecipientCurrent', { value: selectedRecipientOption?.label ?? '' }) }"
           :_combobox-item="{ class: 'inbox-filter-item' }"
           :text-empty="$t('mail.noFilterOptionsFound')"
           @update:model-value="emit('update:recipient', $event?.value ?? '')"
@@ -76,7 +76,7 @@
                 :_combobox-input="{ placeholder: $t('mail.searchFilterOptions'), autocomplete: 'off' }"
                 :_combobox-list="{ align: 'start', side: 'top', sideOffset: 6, class: 'inbox-filter-list z-[130]' }"
                 :_combobox-viewport="{ class: 'inbox-filter-viewport' }"
-                :_combobox-trigger="{ class: 'inbox-filter-trigger', trailing: 'i-lucide-chevron-down', ariaLabel: $t('mail.filterByMailbox') }"
+                :_combobox-trigger="{ class: 'inbox-filter-trigger', trailing: 'i-lucide-chevron-down', ariaLabel: $t('mail.filterByMailboxCurrent', { value: selectedMailboxOption?.label ?? '' }) }"
                 :_combobox-item="{ class: 'inbox-filter-item' }"
                 :text-empty="$t('mail.noFilterOptionsFound')"
                 @update:model-value="emit('update:mailboxScope', $event?.value ?? '')"
@@ -99,7 +99,7 @@
                 :_combobox-input="{ placeholder: $t('mail.searchFilterOptions'), autocomplete: 'off' }"
                 :_combobox-list="{ align: 'start', side: 'top', sideOffset: 6, class: 'inbox-filter-list z-[130]' }"
                 :_combobox-viewport="{ class: 'inbox-filter-viewport' }"
-                :_combobox-trigger="{ class: 'inbox-filter-trigger', trailing: 'i-lucide-chevron-down', ariaLabel: $t('mail.filterByRecipient') }"
+                :_combobox-trigger="{ class: 'inbox-filter-trigger', trailing: 'i-lucide-chevron-down', ariaLabel: $t('mail.filterByRecipientCurrent', { value: selectedRecipientOption?.label ?? '' }) }"
                 :_combobox-item="{ class: 'inbox-filter-item' }"
                 :text-empty="$t('mail.noFilterOptionsFound')"
                 @update:model-value="emit('update:recipient', $event?.value ?? '')"
@@ -186,20 +186,20 @@ const selectedRecipientOption = computed(() => recipientOptions.value.find(optio
 const activeFilterCount = computed(() => Number(Boolean(props.selectedMailboxScope)) + Number(Boolean(props.selectedRecipientAddress)))
 </script>
 
-<style scoped>
+<style>
 .inbox-filters { width: 100%; margin-top: 16px; }
 .inbox-filters-desktop { display: flex; justify-content: center; gap: 12px; }
 .inbox-filter-field { display: grid; min-width: 220px; max-width: 340px; gap: 5px; text-align: left; }
 .inbox-filter-label { color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: .015em; }
 .inbox-filter-combobox { min-width: 0; }
-:deep(.inbox-filter-trigger) { width: 100%; min-height: 38px; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; text-align: left; }
-:deep(.inbox-filter-trigger:hover) { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); background: var(--surface-soft); }
-:deep(.inbox-filter-trigger:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-:deep(.inbox-filter-trigger-label) { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:deep(.inbox-filter-list) { min-width: min(300px, calc(100vw - 32px)); max-width: min(360px, calc(100vw - 24px)); border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink); box-shadow: 0 12px 30px rgb(33 43 38 / 14%); }
-:deep(.inbox-filter-viewport) { max-height: min(300px, 42vh); padding: 5px; }
-:deep(.inbox-filter-item) { min-height: 36px; border-radius: 7px; color: var(--ink); font-size: 12px; }
-:deep(.inbox-filter-item[data-highlighted]) { background: var(--accent-wash); color: var(--accent); }
+.inbox-filter-trigger { width: 100%; min-height: 38px; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; text-align: left; }
+.inbox-filter-trigger:hover { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); background: var(--surface-soft); }
+.inbox-filter-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.inbox-filter-trigger-label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-filter-list { width: min(360px, calc(100vw - 24px)); min-width: min(300px, calc(100vw - 32px)); max-width: min(360px, calc(100vw - 24px)); max-height: min(340px, calc(100dvh - 32px)); overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink); box-shadow: 0 12px 30px rgb(33 43 38 / 14%); }
+.inbox-filter-viewport { max-height: min(300px, calc(100dvh - 100px)); overflow-y: auto; overscroll-behavior: contain; padding: 5px; }
+.inbox-filter-item { min-height: 36px; border-radius: 7px; color: var(--ink); font-size: 12px; overflow-wrap: anywhere; white-space: normal; }
+.inbox-filter-item[data-highlighted] { background: var(--accent-wash); color: var(--accent); }
 .inbox-filters-mobile { display: none; }
 .inbox-filter-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin: 8px 0 0; color: var(--error); font-size: 12px; text-align: center; }
 .inbox-filter-error-mobile { display: none; }
@@ -220,6 +220,7 @@ const activeFilterCount = computed(() => Number(Boolean(props.selectedMailboxSco
   .inbox-filter-mobile-field { display: grid; gap: 7px; }
   .inbox-filter-mobile-field .inbox-filter-label { color: var(--ink); font-size: 13px; }
   .inbox-filter-help { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
-  :deep(.inbox-filter-drawer) { max-height: min(82dvh, 680px); }
+  .inbox-filter-drawer { display: flex; max-height: min(82dvh, 680px); flex-direction: column; }
+  .inbox-filter-mobile-fields { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; }
 }
 </style>
