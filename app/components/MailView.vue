@@ -29,6 +29,16 @@
               <span class="screener-callout-label" aria-hidden="true">{{ $t(allScreenerSenders.length === 1 ? 'mail.reviewSenderOne' : 'mail.reviewSenderMany', { count: allScreenerSenders.length }) }}</span>
               <span class="screener-callout-count" aria-hidden="true">{{ allScreenerSenders.length }}</span>
             </AppButton>
+            <InboxFilters
+              v-if="activeFolder === 'Imbox' && (accessibleMailboxes.length || accessibleMailboxesError || selectedMailboxScope || selectedRecipientAddress)"
+              :mailboxes="accessibleMailboxes"
+              :selected-mailbox-scope="selectedMailboxScope"
+              :selected-recipient-address="selectedRecipientAddress"
+              :load-error="Boolean(accessibleMailboxesError)"
+              @update:mailbox-scope="updateMailboxScope"
+              @update:recipient="updateRecipientFilter"
+              @retry="refreshAccessibleMailboxes()"
+            />
             <AppButton v-if="canWriteMail && activeFolder !== 'Set Aside'" class="compose-button" variant="primary" type="button" :aria-label="$t('mail.newMessage')" @click="openNewComposer">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
               <span>{{ $t('mail.write') }}</span>
@@ -40,16 +50,10 @@
           <span v-if="!isGlobalSearch && ['Imbox', 'Paper Trail'].includes(activeFolder)" class="heading-count">{{ visibleThreads.length }}</span>
         </h1>
         <p v-if="activeFolder === 'Imbox' && !isGlobalSearch" class="list-kicker">{{ $t('mail.recentlyReceived') }}</p>
-        <InboxFilters
-          v-if="activeFolder === 'Imbox' && !isGlobalSearch && (accessibleMailboxes.length || accessibleMailboxesError || selectedMailboxScope || selectedRecipientAddress)"
-          :mailboxes="accessibleMailboxes"
-          :selected-mailbox-scope="selectedMailboxScope"
-          :selected-recipient-address="selectedRecipientAddress"
-          :load-error="Boolean(accessibleMailboxesError)"
-          @update:mailbox-scope="updateMailboxScope"
-          @update:recipient="updateRecipientFilter"
-          @retry="refreshAccessibleMailboxes()"
-        />
+        <p v-if="activeFolder === 'Imbox' && !isGlobalSearch && isFilteredView" class="inbox-filter-active-summary" :aria-label="$t('mail.activeFilters')">
+          <span v-if="selectedMailboxScope">{{ $t('mail.filterByMailbox') }}: {{ selectedMailboxScope.replace(/^(domain|mailbox):/, '') }}</span>
+          <span v-if="selectedRecipientAddress">{{ $t('mail.filterByRecipient') }}: {{ selectedRecipientAddress }}</span>
+        </p>
         <p v-if="isFilteredView" class="filter-action-scope" role="note">{{ $t('mail.filteredActionScope') }}</p>
         <p v-if="activeFolder === 'Screener'" class="screener-intro">{{ $t('mail.screenerIntro') }}</p>
       </header>

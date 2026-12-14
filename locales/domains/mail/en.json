@@ -169,6 +169,7 @@
     "allRecipients": "All addresses",
     "filters": "Filters",
     "filtersActiveCount": "Filters, {count} active criteria",
+    "filtersActiveOne": "Filters, 1 active criterion",
     "activeFilters": "Active filters",
     "filtersDrawerDescription": "Choose the mailbox that contains the message and the address it was received at. The criteria combine.",
     "mailboxScopeFilterDescription": "The mailbox or domain where the message is stored.",

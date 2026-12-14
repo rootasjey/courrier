@@ -169,6 +169,7 @@
     "allRecipients": "Toutes les adresses",
     "filters": "Filtres",
     "filtersActiveCount": "Filtres, {count} critères actifs",
+    "filtersActiveOne": "Filtres, 1 critère actif",
     "activeFilters": "Filtres actifs",
     "filtersDrawerDescription": "Choisis la boîte qui contient le message et l’adresse à laquelle il a été reçu. Les critères se combinent.",
     "mailboxScopeFilterDescription": "La boîte ou le domaine dans lequel le message est conservé.",

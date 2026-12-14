@@ -38,6 +38,8 @@
   font-weight: 530;
 }
 
+.mailbox-view.is-inbox-view .filter-action-scope { grid-column: 1 / -1; margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+
 .mailbox-view.is-inbox-view .heading-actions,
 .mailbox-view.is-paper-view .heading-actions {
   grid-column: 2;
@@ -418,6 +420,8 @@
   .thread-attachment-menu-trigger { opacity: 1; visibility: visible; }
   .mailbox-view.is-inbox-view .inbox-heading,
   .mailbox-view.is-paper-view .inbox-heading { align-items: start; }
+  .mailbox-view.is-inbox-view .heading-actions,
+  .mailbox-view.is-paper-view .heading-actions { flex-wrap: wrap; align-content: start; max-width: min(100%, 430px); }
   .mailbox-view .palette-launch { min-height: 39px; gap: 0; padding: 0 10px; font-size: 0; }
   .mailbox-view .palette-launch svg { width: 17px; height: 17px; }
   .mailbox-view .palette-launch kbd { display: none; }
