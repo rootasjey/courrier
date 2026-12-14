@@ -113,7 +113,7 @@
         </template>
         <template #footer>
           <NDrawerClose as-child>
-            <button class="mail-mobile-drawer-close" type="button">{{ $t('common.close') }}</button>
+            <button class="mail-mobile-drawer-close" type="button">{{ $t('palette.close') }}</button>
           </NDrawerClose>
         </template>
       </NDrawer>
