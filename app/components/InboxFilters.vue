@@ -236,7 +236,7 @@ const activeFilterLabel = computed(() => $t(activeFilterCount.value === 1 ? 'mai
   .inbox-filters-desktop, .inbox-filter-error-desktop { display: none; }
   .inbox-filters-mobile { display: block; }
   .inbox-filter-error-mobile { display: flex; }
-  .inbox-filter-mobile-trigger { display: inline-flex; min-height: 39px; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+  .inbox-filter-mobile-trigger { display: inline-flex; min-height: 39px; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
   .inbox-filter-mobile-trigger:hover { background: var(--accent-wash); color: var(--accent); }
   .inbox-filter-mobile-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .inbox-filter-active-summary { grid-column: 1 / -1; margin: 7px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; text-align: left; overflow-wrap: anywhere; }
