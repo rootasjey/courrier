@@ -38,6 +38,8 @@
   font-weight: 530;
 }
 
+.mailbox-view.is-inbox-view .filter-action-scope { grid-column: 1 / -1; margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+
 .mailbox-view.is-inbox-view .heading-actions,
 .mailbox-view.is-paper-view .heading-actions {
   grid-column: 2;
@@ -418,6 +420,8 @@
   .thread-attachment-menu-trigger { opacity: 1; visibility: visible; }
   .mailbox-view.is-inbox-view .inbox-heading,
   .mailbox-view.is-paper-view .inbox-heading { align-items: start; }
+  .mailbox-view.is-inbox-view .heading-actions,
+  .mailbox-view.is-paper-view .heading-actions { flex-wrap: wrap; align-content: start; max-width: min(100%, 430px); }
   .mailbox-view .palette-launch { min-height: 39px; gap: 0; padding: 0 10px; font-size: 0; }
   .mailbox-view .palette-launch svg { width: 17px; height: 17px; }
   .mailbox-view .palette-launch kbd { display: none; }
@@ -447,9 +451,6 @@
   .mailbox-view .compose-button span { display: none; }
   .mailbox-view .compose-button { width: 39px; padding: 0; }
   .mailbox-view .compose-button svg { width: 18px; height: 18px; }
-  .mailbox-view .recipient-filter, .mailbox-view .mailbox-filter { grid-column: 1 / -1; width: 100%; align-items: stretch; flex-direction: column; }
-  .mailbox-view .recipient-filter select, .mailbox-view .mailbox-filter select { width: 100%; max-width: none; }
-  .mailbox-view .mailbox-filter-error { grid-column: 1 / -1; }
   .thread-selection-row.thread-card-lavender,
   .thread-selection-row.thread-card-relief { min-height: 178px; }
   .is-thread-reader .thread-subject-header { padding-inline: 0; }
