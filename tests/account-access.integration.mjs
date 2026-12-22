@@ -52,8 +52,10 @@ async function getAvailablePort() {
     listener.once('error', reject)
     listener.listen(0, '127.0.0.1', resolve)
   })
+
   const address = listener.address()
   if (!address || typeof address === 'string') throw new Error('Could not allocate a local test port.')
+
   await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()))
   return address.port
 }
@@ -66,10 +68,12 @@ async function seedDatabase(configPath, persistPath) {
   const hasher = new Hash(new Scrypt({}))
   const now = new Date().toISOString()
   const later = new Date(Date.now() + 86_400_000).toISOString()
+
   const invitationToken = 'A'.repeat(43)
   const invitationHash = createHash('sha256').update(invitationToken).digest('hex')
   const resetTokenHash = createHash('sha256').update(resetToken).digest('hex')
   const expiredResetTokenHash = createHash('sha256').update(expiredResetToken).digest('hex')
+
   const users = [
     ['00000000-0000-4000-8000-000000000101', 'admin@example.test', 'Local Admin', 'local-test-admin-password-001'],
     ['00000000-0000-4000-8000-000000000102', 'member@example.test', 'Local Member', 'local-test-member-password-001'],
@@ -77,6 +81,7 @@ async function seedDatabase(configPath, persistPath) {
     ['00000000-0000-4000-8000-000000000104', 'workspace-admin@example.test', 'Workspace Admin', 'local-test-workspace-admin-password-001'],
     ['00000000-0000-4000-8000-000000000107', 'platform-only-admin@example.test', 'Platform Only Admin', 'local-test-platform-only-admin-password-001'],
   ]
+
   const statements = []
 
   for (const [id, email, name, password] of users) {
@@ -120,6 +125,7 @@ async function seedDatabase(configPath, persistPath) {
 
   const seedPath = path.join(temporaryDirectory, 'seed.sql')
   await writeFile(seedPath, `${statements.join('\n')}\n`)
+
   run(process.execPath, [
     path.join(root, 'node_modules/wrangler/bin/wrangler.js'),
     'd1', 'execute', 'DB', '--local', '--persist-to', persistPath,
@@ -133,6 +139,7 @@ async function seedRawMessages(configPath, persistPath) {
     ['messages/a2.eml', 'Subject: Hidden mailbox message\r\n\r\nHIDDEN_MAILBOX_EXPORT_FIXTURE'],
     ['messages/b1.eml', 'Subject: Other workspace message\r\n\r\nOTHER_WORKSPACE_EXPORT_FIXTURE'],
   ]
+
   const wranglerPath = path.join(root, 'node_modules/wrangler/bin/wrangler.js')
 
   for (const [key, contents] of messages) {
@@ -149,35 +156,45 @@ async function seedRawMessages(configPath, persistPath) {
 
 async function waitForServer() {
   const deadline = Date.now() + 90_000
+
   while (Date.now() < deadline) {
     if (server.exitCode !== null) throw new Error(`Nuxt exited early.\n${serverLogs.join('')}`)
+
     try {
       const response = await fetch(`${base}/api/account/session`, {
         signal: AbortSignal.timeout(2_000),
       })
+
       if (response.status === 401) return
     } catch {}
+
     await new Promise(resolve => setTimeout(resolve, 400))
   }
+
   throw new Error(`Nuxt did not become ready.\n${serverLogs.join('')}`)
 }
 
 async function request(route, { method = 'GET', cookie = '', body, withOrigin = true, origin = base, readBody = true, headers: extraHeaders = {} } = {}) {
   const headers = { ...extraHeaders }
+
   if (cookie) headers.cookie = cookie
   if (withOrigin) headers.origin = origin
   if (body !== undefined) headers['content-type'] = 'application/json'
+
   const response = await fetch(new URL(route, base), {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(30_000),
   })
+
   const text = readBody ? await response.text() : ''
   let data
   try { data = text ? JSON.parse(text) : null } catch { data = text }
+
   const setCookies = response.headers.getSetCookie?.() || []
   const cookieHeader = setCookies.map(value => value.split(';', 1)[0]).filter(Boolean).join('; ')
+
   return { response, data, cookie: cookieHeader || cookie, setCookies }
 }
 
@@ -187,16 +204,20 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     : process.platform === 'win32'
       ? ['chromium', 'chrome', 'msedge']
       : ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']
+
   let browserPath = ''
+
   for (const browserName of browserNames) {
     if (path.isAbsolute(browserName)) {
       browserPath = browserName
       break
     }
+
     const locator = process.platform === 'win32' ? 'where' : 'which'
     browserPath = spawnSync(locator, [browserName], { encoding: 'utf8' }).stdout.trim().split(/\r?\n/u)[0] || ''
     if (browserPath) break
   }
+
   if (!browserPath) {
     return 'No Chromium-based browser found (set COURRIER_TEST_BROWSER to its executable path).'
   }
@@ -219,15 +240,20 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
   })
   browserServer.stdout.on('data', rememberLog)
   browserServer.stderr.on('data', rememberLog)
+
   const serverDeadline = Date.now() + 60_000
+
   while (Date.now() < serverDeadline) {
     if (browserServer.exitCode !== null) throw new Error(`Local browser worker exited early.\n${serverLogs.join('')}`)
+
     try {
       const response = await fetch(`${browserBase}/api/account/session`, { signal: AbortSignal.timeout(2_000) })
       if (response.status === 401) break
     } catch {}
+
     await new Promise(resolve => setTimeout(resolve, 250))
   }
+
   if (Date.now() >= serverDeadline) throw new Error(`Local browser worker did not become ready.\n${serverLogs.join('')}`)
 
   const profile = path.join(temporaryDirectory, 'chromium-profile')
@@ -235,9 +261,11 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--ignore-certificate-errors',
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank',
   ], { stdio: 'ignore' })
+
   let activePort
   const activePortPath = path.join(profile, 'DevToolsActivePort')
   const deadline = Date.now() + 15_000
+
   while (Date.now() < deadline) {
     if (browserProcess.exitCode !== null) throw new Error('Chromium exited before exposing its DevTools port.')
     try {
@@ -246,12 +274,15 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     } catch {}
     await new Promise(resolve => setTimeout(resolve, 100))
   }
+
   if (!activePort) throw new Error('Chromium did not expose its DevTools port.')
 
   const targetResponse = await fetch(`http://127.0.0.1:${activePort}/json/new?about:blank`, { method: 'PUT' })
   assert.equal(targetResponse.status, 200)
+
   const target = await targetResponse.json()
   let socket = new WebSocket(target.webSocketDebuggerUrl)
+
   await new Promise((resolve, reject) => {
     socket.addEventListener('open', resolve, { once: true })
     socket.addEventListener('error', reject, { once: true })
@@ -265,10 +296,13 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
   function attachSocket(targetSocket) {
     targetSocket.addEventListener('message', (event) => {
       const message = JSON.parse(event.data)
+
       if (message.method === 'Network.requestWillBeSent') {
         requestLog.push({ url: message.params.request.url, method: message.params.request.method })
       }
+
       if (!message.id) return
+
       const resolve = pending.get(message.id)
       if (resolve) {
         pending.delete(message.id)
@@ -298,15 +332,18 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     await evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: 'center', inline: 'center' })`)
     const point = await evaluate(`(() => { const element = document.querySelector(${JSON.stringify(selector)}); if (!element) return null; const rect = element.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } })()`)
     assert.ok(point, `Expected clickable element ${selector}.`)
+
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 })
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 })
   }
 
   async function clickAndWait(selector, condition, label) {
     const deadline = Date.now() + 12_000
+
     while (Date.now() < deadline) {
       await clickSelector(selector)
       const attemptDeadline = Date.now() + 900
+
       while (Date.now() < attemptDeadline) {
         if (await evaluate(condition)) return
         await new Promise(resolve => setTimeout(resolve, 100))
@@ -323,6 +360,7 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
       if (value) return value
       await new Promise(resolve => setTimeout(resolve, 100))
     }
+
     const state = await evaluate("JSON.stringify({ url: location.href, paletteLaunchers: document.querySelectorAll('.palette-launch').length, palette: Boolean(document.querySelector('.command-palette')), body: document.body.innerText.slice(0, 300) })")
     throw new Error(`Timed out waiting for ${label}. Browser state: ${state}`)
   }
@@ -331,6 +369,7 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     activeCookie = cookie
     const separator = cookie.indexOf('=')
     assert.ok(separator > 0, 'Expected an authenticated session cookie.')
+
     const name = cookie.slice(0, separator)
     const value = cookie.slice(separator + 1)
     await cdp('Network.setCookie', { name, value, url: browserBase, path: '/', httpOnly: true, sameSite: 'Lax' })
@@ -339,14 +378,18 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
   async function switchToFreshTab() {
     const response = await fetch(`http://127.0.0.1:${activePort}/json/new?about:blank`, { method: 'PUT' })
     assert.equal(response.status, 200)
+
     const newTarget = await response.json()
     socket.close()
     socket = new WebSocket(newTarget.webSocketDebuggerUrl)
+
     await new Promise((resolve, reject) => {
       socket.addEventListener('open', resolve, { once: true })
       socket.addEventListener('error', reject, { once: true })
     })
+
     attachSocket(socket)
+
     await cdp('Page.enable')
     await cdp('Runtime.enable')
     await cdp('Network.enable')
@@ -354,6 +397,7 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
 
   async function navigate(route) {
     const currentPath = await evaluate('location.pathname')
+
     if (await evaluate("location.href === 'about:blank'")) {
       await cdp('Page.navigate', { url: new URL(route, browserBase).href })
     } else if (currentPath === route) {
@@ -365,6 +409,7 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
       if (activeCookie) await setSession(activeCookie)
       await cdp('Page.navigate', { url: new URL(route, browserBase).href })
     }
+
     await waitFor(`location.pathname === ${JSON.stringify(route)}`, `${route} navigation`)
     await waitFor("document.readyState === 'complete'", `${route} page load`)
     await waitFor("document.querySelector('main.mail-page')", `${route} mail view`)
@@ -378,11 +423,14 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     await setSession(viewerCookie)
     await navigate('/mail/inbox')
     assert.equal(await evaluate("Boolean(document.querySelector('.compose-button'))"), false)
+
     await waitFor("document.querySelector('.palette-launch')", 'viewer palette launcher')
     await clickAndWait('.palette-launch', "Boolean(document.querySelector('.command-palette'))", 'viewer command palette')
     const viewerPalette = await evaluate("Array.from(document.querySelectorAll('.command-palette-option')).map(option => option.innerText).join('\\n')")
+
     assert.doesNotMatch(viewerPalette, /Nouveau message|New message/u)
     assert.equal(await evaluate("Array.from(document.querySelectorAll('.command-palette-option kbd')).some(key => key.textContent.trim() === 'C')"), false)
+
     await clickSelector('.command-palette-escape')
     await waitFor("!document.querySelector('.command-palette')", 'viewer command palette close')
 
@@ -391,8 +439,10 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     await waitFor("document.querySelector('.draft-open')", 'viewer draft row')
     await clickSelector('.draft-open')
     await waitFor("document.querySelector('.dialog-content.draft-read-only-card .draft-read-only-content-shell')", 'viewer read-only draft')
+
     assert.equal(await evaluate("Boolean(document.querySelector('.compose-window'))"), false)
     assert.equal(await evaluate("Boolean(document.querySelector('.dialog-content.draft-read-only-card [contenteditable], .dialog-content.draft-read-only-card input, .dialog-content.draft-read-only-card textarea'))"), false)
+
     const readOnlyDraftBody = await evaluate("document.querySelector('.draft-read-only-content-shell')?.innerText || ''")
     assert.match(readOnlyDraftBody, /a project link/u)
     assert.match(readOnlyDraftBody, /https:\/\/example\.test\/project/u)
@@ -405,6 +455,7 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     await waitFor("document.querySelector('.thread-action-footer')", 'viewer message reader')
     const viewerActions = await evaluate("document.querySelector('.thread-action-footer')?.innerText || ''")
     assert.doesNotMatch(viewerActions, /Répondre|Reply|Transférer|Forward/u)
+
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'r', code: 'KeyR', windowsVirtualKeyCode: 82 })
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'r', code: 'KeyR', windowsVirtualKeyCode: 82 })
     assert.equal(await evaluate("Boolean(document.querySelector('.reply-composer'))"), false)
@@ -414,6 +465,7 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     await navigate('/mail/inbox')
     assert.equal(await evaluate("Boolean(document.querySelector('.compose-button'))"), true)
     requestLog.length = 0
+
     await clickSelector('.compose-button')
     await waitFor("document.querySelector('.compose-window')", 'member compose button')
     await waitFor("document.querySelector('.compose-subject-input')", 'member composer subject field')
@@ -423,11 +475,14 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     await navigate('/mail/inbox')
     await waitFor("document.querySelector('.palette-launch')", 'member palette launcher')
     await clickAndWait('.palette-launch', "Boolean(document.querySelector('.command-palette'))", 'member command palette')
+
     const memberComposeOption = await evaluate("Array.from(document.querySelectorAll('.command-palette-option')).find(option => /Nouveau message|New message/.test(option.innerText))?.innerText || ''")
     assert.ok(memberComposeOption, 'Member palette should expose compose.')
     assert.match(memberComposeOption, /\bC\b/u)
+
     const composePoint = await evaluate("(() => { const element = Array.from(document.querySelectorAll('.command-palette-option')).find(option => /Nouveau message|New message/.test(option.innerText)); if (!element) return null; const rect = element.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } })()")
     assert.ok(composePoint, 'Member palette compose option should be visible.')
+
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: composePoint.x, y: composePoint.y, button: 'left', clickCount: 1 })
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: composePoint.x, y: composePoint.y, button: 'left', clickCount: 1 })
     await waitFor("document.querySelector('.compose-window')", 'member palette compose action')
@@ -437,20 +492,25 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     await waitFor("document.querySelector('.mailbox-thread-subject')", 'member message row')
     await clickSelector('.mailbox-thread-subject')
     await waitFor("document.querySelector('.thread-action-footer')", 'member message reader')
+
     const memberActions = await evaluate("document.querySelector('.thread-action-footer')?.innerText || ''")
     assert.match(memberActions, /Répondre|Reply/u)
     assert.match(memberActions, /Transférer|Forward/u)
+
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'r', code: 'KeyR', windowsVirtualKeyCode: 82 })
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'r', code: 'KeyR', windowsVirtualKeyCode: 82 })
     await waitFor("document.querySelector('.reply-composer textarea')", 'member reply action')
     assert.ok(!requestLog.some(item => /\/send(?:\?|$)/u.test(item.url)), 'Opening a reply must not send email.')
+
     await clickSelector('.reply-secondary')
     const forwardButton = await evaluate("(() => { const element = Array.from(document.querySelectorAll('.thread-action-footer button')).find(button => /Transférer|Forward/.test(button.innerText)); if (!element) return null; const rect = element.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } })()")
     assert.ok(forwardButton, 'Member reader should expose the forward button.')
+
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: forwardButton.x, y: forwardButton.y, button: 'left', clickCount: 1 })
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: forwardButton.x, y: forwardButton.y, button: 'left', clickCount: 1 })
     await waitFor("document.querySelector('.compose-window')", 'member forward action')
     assert.ok(!requestLog.some(item => /\/send(?:\?|$)/u.test(item.url)), 'Opening a forward must not send email.')
+
     console.log('PASS browser member flow: compose button, palette C action, reply, and forward are available without sending.')
   } finally {
     socket.close()
@@ -484,6 +544,7 @@ async function stopServer() {
       new Promise(resolve => server.once('exit', resolve)),
       new Promise(resolve => setTimeout(resolve, 5000)),
     ])
+
     if (server.exitCode === null) {
       // Nuxt's Cloudflare dev runtime may leave a workerd child behind. Run the
       // test server in its own process group so the fallback also closes its
@@ -492,12 +553,14 @@ async function stopServer() {
         if (process.platform !== 'win32' && server.pid) process.kill(-server.pid, 'SIGKILL')
         else server.kill('SIGKILL')
       } catch {}
+
       await Promise.race([
         new Promise(resolve => server.once('exit', resolve)),
         new Promise(resolve => setTimeout(resolve, 5000)),
       ])
     }
   }
+
   server.stdout?.destroy()
   server.stderr?.destroy()
 }
@@ -505,20 +568,24 @@ async function stopServer() {
 async function stopChildServer(child) {
   if (!child || child.exitCode !== null) return
   child.kill('SIGINT')
+
   await Promise.race([
     new Promise(resolve => child.once('exit', resolve)),
     new Promise(resolve => setTimeout(resolve, 5000)),
   ])
+
   if (child.exitCode === null) {
     try {
       if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL')
       else child.kill('SIGKILL')
     } catch {}
+
     await Promise.race([
       new Promise(resolve => child.once('exit', resolve)),
       new Promise(resolve => setTimeout(resolve, 5000)),
     ])
   }
+
   child.stdout?.destroy()
   child.stderr?.destroy()
 }
@@ -531,6 +598,7 @@ try {
   const configPath = path.join(temporaryDirectory, 'wrangler.jsonc')
   const nuxtLayerPath = path.join(temporaryDirectory, 'nuxt.config.ts')
   const envPath = path.join(temporaryDirectory, '.env')
+
   await writeFile(configPath, JSON.stringify({
     name: 'courrier-auth-test',
     compatibility_date: '2026-09-28',
@@ -545,6 +613,7 @@ try {
     r2_buckets: [{ binding: 'MAIL_STORE', bucket_name: 'courrier-auth-test' }],
     send_email: [{ name: 'EMAIL', allowed_sender_addresses: ['courrier-test@verbatims.cc'] }],
   }, null, 2))
+
   const isolatedBuildDirectory = path.join(root, '.nuxt-auth-test')
   await writeFile(nuxtLayerPath, `export default defineNuxtConfig({\n  buildDir: ${JSON.stringify(isolatedBuildDirectory)},\n  nitro: { cloudflareDev: {\n    configPath: ${JSON.stringify(configPath)},\n    persistDir: ${JSON.stringify(path.join(persistPath, 'v3'))},\n    silent: true,\n  } },\n})\n`)
   await writeFile(envPath, `NUXT_SESSION_PASSWORD=${sessionPassword}\nNUXT_SESSION_NAME=${sessionName}\n`)
@@ -554,6 +623,7 @@ try {
     'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', persistPath,
     '--config', configPath,
   ])
+
   await seedDatabase(configPath, persistPath)
   await seedRawMessages(configPath, persistPath)
 
@@ -582,11 +652,13 @@ try {
     sessionName, writeFile, serverLogs, sql, checkMailWriteUiInChromium,
     state: { memberCookie: '', viewerCookie: '', adminCookie: '' },
   }
+
   await runAuthenticationChecks(context)
   await runMailboxScopeChecks(context)
   await runAdministrationChecks(context)
   await runMfaChecks(context)
   await runInvitationAndLifecycleChecks(context)
+
   console.log(`Completed ${checkCount} local auth/authorization integration checks.`)
 } catch (error) {
   console.error(error)
@@ -595,6 +667,7 @@ try {
 } finally {
   await stopServer()
   await stopChildServer(browserServer)
+
   await rm(path.join(root, '.nuxt-auth-test'), { recursive: true, force: true })
   await rm(emailTemporaryDirectory, { recursive: true, force: true })
   await rm(temporaryDirectory, { recursive: true, force: true })
