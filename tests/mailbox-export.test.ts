@@ -75,9 +75,9 @@ const message = [
   'A test message for the restore preflight.',
 ].join('\r\n')
 
-test('v4 manifest preserves the complete mailbox-state, contact, and tag collections', () => {
+test('v5 manifest preserves the complete mailbox-state, contact, and tag collections', () => {
   const fixture = fixtureData(message)
-  assert.equal(fixture.manifest.version, 4)
+  assert.equal(fixture.manifest.version, 5)
   assert.equal(fixture.manifest.messages[0]?.is_read, true)
   assert.equal(fixture.manifest.messages[0]?.is_outgoing, false)
   assert.deepEqual(Object.keys(fixture.manifest).slice(4), [
@@ -87,7 +87,7 @@ test('v4 manifest preserves the complete mailbox-state, contact, and tag collect
   ])
 })
 
-test('v4 manifest keeps attachment indices in numeric order', () => {
+test('v5 manifest keeps attachment indices in numeric order', () => {
   const fixture = fixtureData(message)
   const rows = Array.from({ length: 12 }, (_, index) => ({
     id: `${fixture.id}-${index}`,
@@ -125,7 +125,7 @@ test('inspect upgrades a Courrier v3 archive and validates its message hash', as
     try {
       assert.equal(inspected.sourceVersion, 3)
       assert.deepEqual(inspected.summary, {
-        version: 4,
+        version: 5,
         messages: 1,
         attachments: 0,
         drafts: 0,
@@ -205,7 +205,7 @@ test('inspect upgrades a v1 archive by supplying state introduced later', async 
     const inspected = await inspectArchive(archivePath)
     try {
       assert.equal(inspected.sourceVersion, 1)
-      assert.equal(inspected.manifest.version, 4)
+      assert.equal(inspected.manifest.version, 5)
       assert.equal(inspected.manifest.messages[0]?.is_outgoing, true)
       assert.equal(inspected.manifest.messages[0]?.attachments[0]?.object_key, `messages/${outgoingId}/attachments/0`)
       assert.deepEqual(inspected.manifest.drafts, [])
@@ -302,6 +302,28 @@ test('inspect validates manual merge members against RFC Message-ID values', asy
       assert.equal(inspected.manifest.threadMergeMembers.length, 2)
     } finally {
       await rm(inspected.temporaryDirectory, { recursive: true, force: true })
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('inspect reads a v4 archive without changing its delivery or RFC IDs', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'courrier-export-v4-'))
+  try {
+    const fixture = fixtureData(message)
+    const manifest = { ...fixture.manifest, version: 4 }
+    const archive = await writeArchive(directory, manifest, [{ id: fixture.id, rawEmail: message }])
+    const result = await inspectArchive(archive)
+    try {
+      assert.equal(result.sourceVersion, 4)
+      assert.equal(result.manifest.version, 5)
+      const row = result.manifest.messages[0]
+      assert.equal(row.id, fixture.id)
+      assert.equal(row.message_id, '<restore@example.test>')
+      assert.equal(row.rfc_message_id, null)
+    } finally {
+      await rm(result.temporaryDirectory, { recursive: true, force: true })
     }
   } finally {
     await rm(directory, { recursive: true, force: true })

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -149,6 +150,7 @@ class TestD1 {
         disposition TEXT
       );
     `)
+    this.sqlite.exec(readFileSync(new URL('../migrations/0043_mailbox_deliveries.sql', import.meta.url), 'utf8'))
   }
 
   prepare(sql: string) {

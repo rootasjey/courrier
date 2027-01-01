@@ -1,6 +1,7 @@
 import type { MailStorageBindings } from '../../utils/mail-store'
 import {
   getThreadGrouping,
+  threadDeliveryColumns,
   type ManualThreadMergeMember,
   type ThreadableMessage,
 } from '../../utils/threading'
@@ -27,7 +28,7 @@ export default defineEventHandler(async (event) => {
 
   const [messageResult, mergeResult] = await Promise.all([
     bindings.DB.prepare(`
-      SELECT id, message_id, mailbox_domain, folder, in_reply_to,
+      SELECT id, ${threadDeliveryColumns}, mailbox_domain, folder, in_reply_to,
         references_header, sent_at, received_at, trashed_at
       FROM messages
       WHERE folder IN ('Imbox', 'The Feed', 'Paper Trail')

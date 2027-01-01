@@ -1,5 +1,5 @@
 import type { MailStorageBindings } from '../utils/mail-store'
-import { getThreadGrouping, type ManualThreadMergeMember } from '../utils/threading'
+import { getThreadGrouping, threadDeliveryColumns, type ManualThreadMergeMember } from '../utils/threading'
 import { getWorkspaceUserFromContext, workspaceDomainScope, workspaceMessageScope } from '../utils/account-auth'
 
 type SearchMessageRow = {
@@ -16,6 +16,8 @@ type SearchMessageRow = {
 }
 
 type ThreadRow = {
+  rfc_message_id: string | null
+  thread_mailbox: string
   id: string
   message_id: string
   mailbox_domain: string
@@ -80,7 +82,7 @@ export default defineEventHandler(async (event) => {
       LIMIT ? OFFSET ?
     `).bind(matchQuery, user.activeWorkspaceId, pageSize + 1, offset).all<SearchMessageRow>(),
     bindings.DB.prepare(`
-      SELECT id, message_id, mailbox_domain, folder, in_reply_to,
+      SELECT id, ${threadDeliveryColumns}, mailbox_domain, folder, in_reply_to,
         references_header, sent_at, received_at
       FROM messages
       WHERE folder IN ('Imbox', 'The Feed', 'Paper Trail')

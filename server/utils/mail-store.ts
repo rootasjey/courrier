@@ -1,3 +1,4 @@
+import { deliveryAddress, deliveryFingerprintInput } from '../../shared/utils/inbound-delivery.ts'
 import { legacyMessageScope } from './legacy-forward-scope.ts'
 import PostalMime, { type Address, type Attachment } from 'postal-mime'
 import { isLinkedToSetAsideThread } from './keep-set-aside-thread.ts'
@@ -159,6 +160,14 @@ export async function isBlockedSender(
   return Boolean(blocked)
 }
 
+function findIncomingDelivery(db: D1Database, address: string, rfcMessageId: string) {
+  return db.prepare(`
+    SELECT id FROM messages
+    WHERE is_outgoing = 0 AND lower(trim(envelope_to)) = ?
+      AND coalesce(rfc_message_id, message_id) = ?
+  `).bind(address, rfcMessageId).first<{ id: string }>()
+}
+
 export async function storeIncomingEmail(
   rawEmail: ArrayBuffer,
   envelope: IncomingEnvelope,
@@ -167,13 +176,14 @@ export async function storeIncomingEmail(
   legacyForwardDestination?: string,
 ) {
   const parsed = parsedEmail ?? await parseIncomingEmail(rawEmail)
-  const recipientAddress = envelope.to.trim().toLocaleLowerCase('en-US')
+  const recipientAddress = deliveryAddress(envelope.to)
   const mailbox = await bindings.DB.prepare(`
     SELECT mb.id, mb.workspace_id, lower(wd.domain) AS domain
     FROM mailboxes mb
     JOIN workspace_domains wd ON wd.id = mb.domain_id AND wd.workspace_id = mb.workspace_id
     JOIN workspaces w ON w.id = mb.workspace_id
     WHERE lower(mb.address) = ? AND mb.status = 'active'
+      AND mb.archived_at IS NULL AND mb.deletion_started_at IS NULL
       AND wd.verification_status IN ('verified', 'legacy_unverified')
       AND w.status = 'active'
     LIMIT 1
@@ -183,15 +193,16 @@ export async function storeIncomingEmail(
   }
 
   const contentHash = await sha256(rawEmail)
-  const messageId = parsed.messageId?.trim() || `<${contentHash}@courrier.local>`
-  const existing = await bindings.DB
-    .prepare('SELECT id FROM messages WHERE message_id = ?')
-    .bind(messageId)
-    .first<{ id: string }>()
+  const rfcMessageId = parsed.messageId?.trim() || `<${contentHash}@courrier.local>`
+  const existing = await findIncomingDelivery(bindings.DB, recipientAddress, rfcMessageId)
 
   if (existing) return storedDelivery(bindings.DB, existing.id, recipientAddress, legacyForwardDestination)
 
-  const id = contentHash
+  // The same bytes delivered to two mailboxes must never share R2 keys.
+  const id = await sha256(new TextEncoder().encode(deliveryFingerprintInput(recipientAddress, contentHash)))
+  // The legacy UNIQUE message_id column now identifies a delivery. For new
+  // rows it matches the internal ID also used by merge members and deletion.
+  const messageId = id
   const rawObjectKey = `messages/${id}/original.eml`
   const sender = flattenAddresses(parsed.from)[0]
   const senderAddress = incomingSenderAddress(parsed, envelope)
@@ -285,10 +296,10 @@ export async function storeIncomingEmail(
   const statements = [
     bindings.DB.prepare(`
       INSERT OR IGNORE INTO messages (
-        id, message_id, envelope_from, envelope_to, sender_name, sender_address,
+        id, message_id, rfc_message_id, envelope_from, envelope_to, sender_name, sender_address,
         subject, sent_at, received_at, in_reply_to, references_header, text_body, raw_object_key,
       mailbox_domain, folder, is_set_aside, is_reply_later
-      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(
+      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(
         ?,
         (SELECT folder FROM sender_rules WHERE mailbox_domain = ? AND sender_address = ?),
         'Screener'
@@ -301,8 +312,9 @@ export async function storeIncomingEmail(
     `).bind(
       id,
       messageId,
+      rfcMessageId,
       envelope.from,
-      envelope.to,
+      recipientAddress,
       sender?.name || '',
       senderAddress,
       parsed.subject?.trim() || '(sans objet)',
@@ -358,10 +370,7 @@ export async function storeIncomingEmail(
 
   const results = await bindings.DB.batch(statements)
   if (results[0]?.meta?.changes !== 1) {
-    const existingMessage = await bindings.DB
-      .prepare('SELECT id FROM messages WHERE message_id = ?')
-      .bind(messageId)
-      .first<{ id: string }>()
+    const existingMessage = await findIncomingDelivery(bindings.DB, recipientAddress, rfcMessageId)
 
     if (existingMessage) {
       // Different raw deliveries can share a Message-ID. Once D1 confirms

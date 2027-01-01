@@ -1,6 +1,6 @@
 import type { MailStorageBindings } from '../../../utils/mail-store'
 import { getWorkspaceUserFromContext, workspaceDomainScope, workspaceMessageScope } from '../../../utils/account-auth'
-import { getThreadGrouping, type ManualThreadMergeMember, type ThreadableMessage } from '../../../utils/threading'
+import { getThreadGrouping, threadDeliveryColumns, type ManualThreadMergeMember, type ThreadableMessage } from '../../../utils/threading'
 import { createZipStream } from '../../../utils/zip-stream'
 
 type ThreadMessageRow = ThreadableMessage & { received_at: string, sent_at: string | null }
@@ -23,7 +23,7 @@ export default defineEventHandler(async (event) => {
 
   const [messageResult, mergeResult] = await Promise.all([
     bindings.DB.prepare(`
-      SELECT messages.id, messages.message_id, messages.mailbox_domain, messages.folder,
+      SELECT messages.id, ${threadDeliveryColumns}, messages.mailbox_domain, messages.folder,
         messages.in_reply_to, messages.references_header, messages.received_at, messages.sent_at
       FROM messages
       WHERE ${workspaceMessageScope('messages', user.id)}

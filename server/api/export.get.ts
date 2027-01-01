@@ -6,6 +6,7 @@ import { getWorkspaceUserFromContext, workspaceDomainScope, workspaceMessageScop
 type MessageRow = {
   id: string
   message_id: string
+  rfc_message_id: string | null
   envelope_from: string
   envelope_to: string
   sender_name: string
@@ -46,7 +47,7 @@ export default defineEventHandler(async (event) => {
 
   const [messageResult, attachmentResult, ruleResult, blockedResult, ruleChangeResult, ruleChangeMessageResult, ruleChangeMergeResult, draftResult, threadMergeResult, threadMergeMemberResult, contactResult, contactAddressResult, contactNoteResult, tagResult, messageTagResult] = await Promise.all([
       bindings.DB.prepare(`
-        SELECT id, message_id, envelope_from, envelope_to, sender_name, sender_address,
+        SELECT id, message_id, rfc_message_id, envelope_from, envelope_to, sender_name, sender_address,
           subject, sent_at, received_at, in_reply_to, references_header, raw_object_key,
         mailbox_domain, folder, screener_state, is_read, is_set_aside, is_reply_later,
         is_outgoing, trashed_at
@@ -168,6 +169,7 @@ export default defineEventHandler(async (event) => {
       body: new TextEncoder().encode(
         'Courrier mailbox export\n\n' +
         'manifest.json preserves Courrier message metadata and application state, including drafts, manual thread merges, sender rules and their undo history, shared contacts and notes, and workspace tags.\n' +
+        'For new inbound deliveries rfc_message_id holds the original Message-ID; message_id is the internal merge key. Older rows use message_id for both.\n' +
         'The messages/ directory contains the original RFC 822 emails. MIME attachments remain embedded in those originals.\n' +
         'The archive does not contain Cloudflare account, Worker, Access, Email Routing, or binding configuration.\n',
       ),

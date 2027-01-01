@@ -93,7 +93,8 @@ export default defineEventHandler(async (event) => {
 
   let row = await bindings.DB.prepare(`
     SELECT drafts.id AS draft_id, drafts.to_address, drafts.subject, drafts.text_body, drafts.status,
-      messages.id, messages.message_id, messages.in_reply_to, messages.references_header,
+      messages.id, coalesce(messages.rfc_message_id, messages.message_id) AS message_id,
+      messages.in_reply_to, messages.references_header,
       messages.sender_name, messages.sender_address, messages.envelope_from, messages.folder,
       messages.mailbox_domain, messages.trashed_at, messages.is_reply_later
     FROM drafts
@@ -128,7 +129,8 @@ export default defineEventHandler(async (event) => {
   // just before the claim must be included in the message we send.
   const claimedRow = await bindings.DB.prepare(`
     SELECT drafts.id AS draft_id, drafts.to_address, drafts.subject, drafts.text_body, drafts.status,
-      messages.id, messages.message_id, messages.in_reply_to, messages.references_header,
+      messages.id, coalesce(messages.rfc_message_id, messages.message_id) AS message_id,
+      messages.in_reply_to, messages.references_header,
       messages.sender_name, messages.sender_address, messages.envelope_from, messages.folder,
       messages.mailbox_domain, messages.trashed_at, messages.is_reply_later
     FROM drafts

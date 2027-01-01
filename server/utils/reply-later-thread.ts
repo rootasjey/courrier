@@ -1,4 +1,4 @@
-import { getThreadGrouping, messageReferences, type ManualThreadMergeMember, type ThreadableMessage } from './threading.ts'
+import { getThreadGrouping, threadDeliveryColumns, messageReferences, type ManualThreadMergeMember, type ThreadableMessage } from './threading.ts'
 import { workspaceDomainScope, workspaceMessageScope } from './account-auth'
 
 type ReplyLaterMessage = ThreadableMessage & {
@@ -10,7 +10,7 @@ type ReplyLaterMessage = ThreadableMessage & {
 async function getActiveMessages(db: D1Database, workspaceId: string, userId: string) {
   const [messageResult, mergeResult] = await Promise.all([
     db.prepare(`
-      SELECT id, message_id, mailbox_domain, folder, in_reply_to,
+      SELECT id, ${threadDeliveryColumns}, mailbox_domain, folder, in_reply_to,
         references_header, is_reply_later, trashed_at
       FROM messages
       WHERE folder IN ('Imbox', 'The Feed', 'Paper Trail') AND trashed_at IS NULL
@@ -48,7 +48,7 @@ export async function linkedReplyLaterFolder(
     WHERE mailbox_domain = ? AND is_reply_later = 1
       AND trashed_at IS NULL
       AND lower(trim(envelope_to)) = lower(trim(?))
-      AND message_id IN (SELECT value FROM json_each(?))
+      AND coalesce(rfc_message_id, message_id) IN (SELECT value FROM json_each(?))
     ORDER BY received_at DESC
     LIMIT 1
   `).bind(mailboxDomain, mailboxAddress, JSON.stringify(references)).first<{ folder: 'Imbox' | 'The Feed' | 'Paper Trail' }>()

@@ -50,7 +50,7 @@ export function createMailboxExportManifest(data: MailboxExportData, createdAt =
 
   return {
     format: 'courrier-mailbox-export',
-    version: 4,
+    version: 5,
     createdAt: createdAt.toISOString(),
     messages: data.messages.map(message => ({
       ...message,

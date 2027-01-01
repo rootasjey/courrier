@@ -1,6 +1,15 @@
+// Include the local side of the SMTP envelope in every thread query.
+// A message received by two mailboxes has two independent thread histories.
+export const threadDeliveryColumns = `
+  messages.message_id, messages.rfc_message_id,
+  lower(trim(CASE WHEN messages.is_outgoing = 1
+    THEN messages.envelope_from ELSE messages.envelope_to END)) AS thread_mailbox`
+
 export type ThreadableMessage = {
   id: string
   message_id: string
+  rfc_message_id: string | null
+  thread_mailbox: string
   mailbox_domain: string
   folder: string
   in_reply_to: string | null
@@ -53,6 +62,17 @@ export function getThreadGrouping(
     if (firstRoot !== secondRoot) parent.set(secondRoot, firstRoot)
   }
 
+  // Resolve wire IDs within the recipient mailbox. Use stored delivery keys
+  // for roots so manual merges survive export/restore and remain reversible.
+  const deliveryByReference = new Map<string, string>()
+  function lookupKey(message: ThreadableMessage, reference: string) {
+    return JSON.stringify([message.thread_mailbox, message.folder, reference])
+  }
+  for (const message of messages) {
+    const key = lookupKey(message, message.rfc_message_id ?? message.message_id)
+    deliveryByReference.set(key, message.message_id)
+  }
+
   for (const message of messages) {
     const scope = { mailboxDomain: message.mailbox_domain, folder: message.folder }
     const ownId = node(scope.mailboxDomain, scope.folder, message.message_id)
@@ -64,7 +84,15 @@ export function getThreadGrouping(
     ]
 
     for (const reference of references) {
-      union(node(scope.mailboxDomain, scope.folder, reference), ownId)
+      const key = lookupKey(message, reference)
+      const referenced = deliveryByReference.get(key)
+      if (referenced) {
+        union(node(scope.mailboxDomain, scope.folder, referenced), ownId)
+      } else {
+        // Siblings may share a missing ancestor. Keep the representative
+        // inside this mailbox and use a real row as the thread root.
+        deliveryByReference.set(key, message.message_id)
+      }
     }
   }
 
