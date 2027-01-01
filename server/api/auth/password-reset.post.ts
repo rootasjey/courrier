@@ -1,19 +1,10 @@
 import { assertSameOrigin, getAccountDb } from '../../utils/account-auth'
+import { requireAccountEmail } from '../../utils/account-email'
 import { createPasswordResetToken, hashPasswordResetValue, passwordResetEmail } from '../../utils/account-recovery'
 
 const MAX_EMAIL_REQUESTS_PER_HOUR = 3
 const MAX_IP_REQUESTS_PER_HOUR = 10
 const GENERIC_RESPONSE = { message: 'Si un compte actif correspond à cette adresse, un e-mail de réinitialisation va être envoyé.' }
-
-type PasswordResetEmailBinding = {
-  send: (message: {
-    from: { email: string, name: string }
-    to: string
-    subject: string
-    text: string
-    html: string
-  }) => Promise<{ messageId?: string }>
-}
 
 function changedRows(result: unknown) {
   return Number((result as { meta?: { changes?: number } } | undefined)?.meta?.changes || 0)
@@ -29,8 +20,11 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Adresse e-mail invalide.' })
   }
 
-  const bindings = (event.context.cloudflare as { env?: { COURRIER_ENVIRONMENT?: string, EMAIL?: PasswordResetEmailBinding, COURRIER_PUBLIC_ORIGIN?: string } } | undefined)?.env
-  if (!bindings?.EMAIL) throw createError({ statusCode: 503, statusMessage: 'La récupération de compte est temporairement indisponible.' })
+  const sendAccountEmail = requireAccountEmail(event, 'La récupération de compte est temporairement indisponible.')
+  const bindings = (event.context.cloudflare as { env?: {
+    COURRIER_ENVIRONMENT?: string
+    COURRIER_PUBLIC_ORIGIN?: string
+  } } | undefined)?.env
 
   const ip = getRequestHeader(event, 'cf-connecting-ip') || (import.meta.dev ? 'local' : '')
   if (!ip) throw createError({ statusCode: 503, statusMessage: 'La récupération de compte est temporairement indisponible.' })
@@ -68,8 +62,8 @@ export default defineEventHandler(async (event) => {
   const requestUrl = getRequestURL(event)
   const isLocalOrigin = requestUrl.protocol === 'http:'
     && (requestUrl.hostname === 'localhost' || requestUrl.hostname === '127.0.0.1' || requestUrl.hostname === '[::1]')
-  const isPreview = bindings.COURRIER_ENVIRONMENT === 'preview'
-  const appOrigin = isLocalOrigin || isPreview ? requestUrl.origin : bindings.COURRIER_PUBLIC_ORIGIN
+  const isPreview = bindings?.COURRIER_ENVIRONMENT === 'preview'
+  const appOrigin = isLocalOrigin || isPreview ? requestUrl.origin : bindings?.COURRIER_PUBLIC_ORIGIN
   let resetUrl: string
   try {
     const origin = new URL(appOrigin || '')
@@ -92,8 +86,7 @@ export default defineEventHandler(async (event) => {
 
   const locale = getCookie(event, 'courrier-locale') === 'en' ? 'en' : 'fr'
   try {
-    await bindings.EMAIL.send({
-      from: { email: 'courrier-test@verbatims.cc', name: 'Courrier' },
+    await sendAccountEmail({
       to: account.email,
       ...passwordResetEmail(locale, resetUrl),
     })

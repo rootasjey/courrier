@@ -69,7 +69,7 @@ test('workspace invitations recheck manager access in the D1 insert and send thr
       cloudflare: {
         env: {
           DB: database,
-          EMAIL: { send: async (message: unknown) => { sent.push(message) } },
+          ACCOUNT_EMAIL: { send: async (message: unknown) => { sent.push(message) } },
         },
       },
     },
@@ -96,7 +96,10 @@ test('workspace invitations recheck manager access in the D1 insert and send thr
     assert.equal(result.role, 'admin')
     assert.match(result.invitationId, /^[0-9a-f-]{36}$/i)
     assert.equal(sent.length, 1)
-    assert.match((sent[0] as { text: string }).text, /workspace administrator/u)
+    const mail = sent[0] as { from: unknown, text: string, html: string }
+    assert.deepEqual(mail.from, { name: 'Courrier', email: 'hello@courrier.day' })
+    assert.match(mail.text, /as a workspace administrator/u)
+    assert.match(mail.html, /as a workspace administrator/u)
 
     const insert = statements.find(statement => statement.query.includes('INSERT INTO workspace_invitations'))
     assert.ok(insert)
@@ -125,7 +128,7 @@ test('workspace invitations fail closed when the actor loses owner access before
       cloudflare: {
         env: {
           DB: database,
-          EMAIL: { send: async () => { sent = true } },
+          ACCOUNT_EMAIL: { send: async () => { sent = true } },
         },
       },
     },

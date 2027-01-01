@@ -614,6 +614,17 @@ try {
   console.log('Building the current app for the local authentication integration test.')
   buildCurrentApp()
 
+  await check('the built Worker isolates account mail from the pilot and restricts both preview recipients', async () => {
+    const config = JSON.parse(await readFile(path.join(root, '.output/server/wrangler.json'), 'utf8'))
+    for (const [name, sender] of [['ACCOUNT_EMAIL', 'hello@courrier.day'], ['EMAIL', 'courrier-test@verbatims.cc']]) {
+      const live = config.send_email.find(binding => binding.name === name)
+      const preview = config.previews.send_email.find(binding => binding.name === name)
+      assert.deepEqual(live.allowed_sender_addresses, [sender])
+      assert.deepEqual(preview.allowed_sender_addresses, [sender])
+      assert.deepEqual(preview.allowed_destination_addresses, ['jc@codingbox.fr'])
+    }
+  })
+
   const persistPath = path.join(temporaryDirectory, 'state')
   const configPath = path.join(temporaryDirectory, 'wrangler.jsonc')
   const nuxtLayerPath = path.join(temporaryDirectory, 'nuxt.config.ts')
@@ -634,6 +645,7 @@ try {
     // Local simulator only. No successful send is made through these bindings.
     send_email: [
       { name: 'EMAIL', allowed_sender_addresses: ['courrier-test@verbatims.cc'] },
+      { name: 'ACCOUNT_EMAIL', allowed_sender_addresses: ['hello@courrier.day'] },
       { name: 'CORRESPONDENCE', allowed_sender_addresses: ['inbox@alpha.test', 'other@alpha.test', 'other@beta.test'], destination_address: 'local@example.test' },
     ],
   }, null, 2))

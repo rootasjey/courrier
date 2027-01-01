@@ -18,7 +18,7 @@ La confirmation d’un nouveau message inclut les identifiants des fichiers affi
 
 Appliquer les deux migrations avant le Worker, sans modification de brouillon en cours. La migration 0044 conserve l’identité du pilote uniquement si la boîte exacte de l’espace historique est active et son domaine vérifié. Les anciennes réponses et les réponses restaurées sans identité nécessitent une sélection explicite. Les paramètres d’envoi ne sont pas inclus dans les archives de courrier.
 
-Le binding `EMAIL` reste limité au pilote et aux notifications techniques (invitations, réinitialisations). Ne pas élargir sa liste d’expéditeurs pour ouvrir un nouvel espace. La [FAQ de Cloudflare](https://developers.cloudflare.com/email-service/reference/faq/) indique que ce service est exclusivement transactionnel. Le sélecteur ne transforme pas ce service en fournisseur de correspondance humaine.
+Le binding `EMAIL` reste limité au pilote historique. Les invitations et les réinitialisations utilisent un [binding séparé](#notifications-de-compte). Ne pas élargir sa liste d’expéditeurs pour ouvrir un nouvel espace. La [FAQ de Cloudflare](https://developers.cloudflare.com/email-service/reference/faq/) indique que ce service est exclusivement transactionnel. Le sélecteur ne transforme pas ce service en fournisseur de correspondance humaine.
 
 Pour activer une nouvelle adresse, l’opérateur doit :
 
@@ -28,6 +28,17 @@ Pour activer une nouvelle adresse, l’opérateur doit :
 4. Tester sur une boîte contrôlée avec autorisation préalable. Contrôler le From réel, les résultats SPF/DKIM/DMARC, le classement de la copie et le fil de réponse. Si le transport ou le droit manque, l’identité doit être absente du sélecteur.
 
 Les tests utilisent des domaines fictifs, un transport simulé et une base isolée. `npm run test:email` vérifie le stockage et les envois simulés ; `npm run test:auth` couvre les droits via HTTP et le parcours de rédaction dans Chromium. Ils ne prouvent pas la délivrabilité externe.
+
+## Notifications de compte
+
+Les invitations et les liens de réinitialisation partent de **Courrier** (`hello@courrier.day`) via `ACCOUNT_EMAIL`, en français comme en anglais. Le Worker ne choisit jamais l’adresse pilote ni celle d’un membre en remplacement. Ce binding ne crée pas de boîte de réception et n’ajoute pas d’expéditeur au sélecteur. En preview, les deux bindings restent limités à la même adresse de test. La canarie reste sans envoi.
+
+**Avant de déployer**, y compris en preview :
+
+1. Activer [Cloudflare Email Sending](https://developers.cloudflare.com/email-service/get-started/send-emails/) pour `courrier.day`. Attendre la validation du domaine et des enregistrements d’authentification. Une fois la production mise à jour, les deux parcours dépendent de ce domaine.
+2. Prévoir une destination surveillée pour les réponses à `hello@courrier.day`. Vérifier séparément la réception, les MX et la règle de routage exacte si Cloudflare Email Routing est utilisé.
+3. Vérifier la configuration générée avec `npm run test:auth`. Les tests locaux ne prouvent pas la délivrabilité. Après autorisation, tester les deux notifications sur un compte contrôlé dans la preview restreinte avant la fusion. Contrôler le champ De, SPF, DKIM, DMARC, les liens à usage unique et l’arrivée des réponses.
+4. Après le déploiement, vérifier les deux parcours sur un compte de contrôle autorisé avant les invitations réelles. En cas d’échec, suspendre les invitations et revenir à la version précédente du Worker si nécessaire. Cette modification ne nécessite aucune migration D1.
 
 ## État du pilote — 1 octobre 2026
 
