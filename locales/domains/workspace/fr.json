@@ -97,6 +97,12 @@
     }
   },
   "workspace": {
+    "primarySender": "Adresse d’envoi principale",
+    "primarySenderHint": "Pour les nouveaux messages de cet espace. Les réponses privilégient l’adresse qui a reçu le message.",
+    "noSender": "Aucune de tes boîtes n’est encore autorisée à envoyer des messages.",
+    "saveSender": "Définir par défaut",
+    "senderSaved": "Adresse principale enregistrée.",
+    "senderFailed": "Impossible de modifier l’adresse principale. Recharge la page.",
     "kicker": "gestion de l’espace",
     "title": "Gérer l’espace",
     "description": "Gère les membres, les rôles et les invitations de l’espace actif.",

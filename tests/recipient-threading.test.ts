@@ -37,6 +37,13 @@ test('une réponse envoyée depuis une autre identité ne modifie que la copie s
     sqlite.exec(`
       ALTER TABLE messages ADD COLUMN screener_state TEXT;
       ALTER TABLE messages ADD COLUMN is_read INTEGER;
+      CREATE TABLE users AS SELECT '${user.id}' AS id, 'active' AS status;
+      CREATE TABLE workspace_memberships AS SELECT '${user.id}' AS user_id,
+        'legacy-courrier-workspace' AS workspace_id, 'active' AS status, 'owner' AS role;
+      CREATE TABLE role_permissions AS SELECT 'owner' AS role, 'mail.send' AS permission;
+      CREATE TABLE mailbox_senders AS SELECT 'mailbox-test' AS mailbox_id, 'legacy-courrier-workspace' AS workspace_id,
+        '${primary}' AS address, 'pilot' AS transport;
+      CREATE TABLE workspace_primary_senders AS SELECT mailbox_id, workspace_id FROM mailbox_senders;
       CREATE TABLE mailbox_access_grants AS
         SELECT id AS mailbox_id, workspace_id, '${user.id}' AS user_id, 'active' AS status FROM mailboxes;
       CREATE TABLE thread_merges(id, mailbox_domain, folder);
@@ -50,11 +57,12 @@ test('une réponse envoyée depuis une autre identité ne modifie que la copie s
       UPDATE messages SET folder = 'Imbox', is_reply_later = 1;
       CREATE TABLE drafts AS
         SELECT id AS reply_to_message_id, 'draft' AS id, mailbox_domain, sender_address AS to_address,
-          subject, text_body, 'draft' AS status, '' AS updated_at FROM messages WHERE envelope_to = '${secondary}';
+          subject, text_body, 'draft' AS status, 'v1' AS updated_at, 'mailbox-test' AS sender_mailbox_id FROM messages WHERE envelope_to = '${secondary}';
     `)
     sqlite.prepare('UPDATE messages SET is_set_aside = 1 WHERE id = ?').run(source.id)
 
     const result = await send({
+      body: { senderId: 'mailbox-test', senderAddress: primary, updatedAt: 'v1' },
       params: { id: source.id }, context: { accountUser: user, cloudflare: { env } },
     } as never)
     assert.equal(sent.length, 1)

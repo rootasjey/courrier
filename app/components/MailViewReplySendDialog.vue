@@ -10,7 +10,9 @@
       <header class="dialog-header">
         <p class="dialog-kicker">{{ $t('mail.sendCheck') }}</p>
         <NDialogTitle class="dialog-title">{{ $t('mail.sendReplyTitle') }}</NDialogTitle>
-        <NDialogDescription class="screener-confirm-copy">{{ $t('mail.replyWillSend', { recipient: replyRecipient }) }}</NDialogDescription>
+        <NDialogDescription class="screener-confirm-copy">
+          <MailAddressSummary :sender="sender?.address || ''" :to="props.replyRecipient" />
+        </NDialogDescription>
       </header>
       <footer class="dialog-actions">
         <NDialogClose as-child><button class="dialog-cancel" type="button" :disabled="sending">{{ $t('mail.continueWriting') }}</button></NDialogClose>
@@ -24,10 +26,9 @@
 import type { useMailReply } from '~/composables/useMailReply'
 
 const props = defineProps<{
-  reply: Pick<ReturnType<typeof useMailReply>, 'sendConfirmOpen' | 'sending' | 'send'>
+  reply: Pick<ReturnType<typeof useMailReply>, 'sendConfirmOpen' | 'sending' | 'send' | 'sender'>
   replyRecipient: string
 }>()
-const { sendConfirmOpen, sending, send } = props.reply
-const replyRecipient = props.replyRecipient
+const { sendConfirmOpen, sending, send, sender } = props.reply
 const { $t } = useI18n()
 </script>

@@ -394,6 +394,12 @@
       />
 
       <form v-if="canWriteMail && replyComposerOpen" class="reply-composer" @submit.prevent="requestReplySend">
+        <MailSenderPicker
+          v-if="!replyLoading"
+          v-model="replySenderId"
+          :senders="replySenders"
+          :disabled="replySending || replySendConfirmOpen || replyDraftStatus === 'sending'"
+        />
         <div class="reply-composer-to"><span>{{ $t('mail.recipient') }}</span><strong>{{ replyRecipient }}</strong></div>
         <label class="sr-only" for="reply-body">{{ $t('mail.yourReply') }}</label>
         <textarea id="reply-body" v-model="replyBody" autofocus :placeholder="$t('mail.replyPlaceholder')" :disabled="replyLoading || replySending || replyDraftStatus === 'sending'" />
@@ -401,8 +407,8 @@
         <div class="reply-composer-footer">
           <span class="reply-save-status" role="status">{{ replyLoading ? $t('mail.replyLoading') : replyDraftStatus === 'sending' ? $t('mail.replyAlreadySending') : replySaving ? $t('mail.saving') : replySaved ? $t('mail.replySaved') : $t('mail.replyNotSaved') }}</span>
           <button type="button" class="reply-secondary" :disabled="replySending" @click="replyComposerOpen = false">{{ $t('mail.reduce') }}</button>
-          <button type="submit" class="reply-send" :disabled="replySending || replySaving || replyDraftStatus === 'sending' || !replyBody.trim()">
-            {{ replySending ? $t('mail.sending') : $t('palette.send') }}
+          <button type="submit" class="reply-send" :disabled="!replySenderId || replyLoading || replySending || replySaving || replyDraftStatus === 'sending' || !replyBody.trim()">
+            {{ replySending ? $t('mail.sending') : $t('composer.send') }}
           </button>
         </div>
       </form>
@@ -1138,6 +1144,8 @@ const mailReply = useMailReply({
   },
 })
 const {
+  senderId: replySenderId,
+  senders: replySenders,
   composerOpen: replyComposerOpen,
   sendConfirmOpen: replySendConfirmOpen,
   body: replyBody,
@@ -1272,6 +1280,7 @@ watch(isShowingFullThread, (showFullThread) => {
 watch(activeThreadMessageId, async (messageId) => {
   if (replyComposerOpen.value && replyDraftTargetId.value && replyDraftTargetId.value !== messageId) {
     replyComposerOpen.value = false
+    replySendConfirmOpen.value = false
     void saveReplyDraft()
   }
   await nextTick()

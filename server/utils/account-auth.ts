@@ -304,26 +304,3 @@ export function workspaceOutgoingDraftScope(tableAlias: string, userId: string) 
       AND account_draft_mailbox.status = 'active'
   )`
 }
-
-export async function requireMailboxAddressAccess(
-  db: AccountDb,
-  userId: string,
-  workspaceId: string,
-  address: string,
-) {
-  const mailbox = await db.prepare(`
-    SELECT mb.id
-    FROM mailboxes mb
-    JOIN workspace_domains wd ON wd.id = mb.domain_id AND wd.workspace_id = mb.workspace_id
-    JOIN workspaces w ON w.id = mb.workspace_id
-    JOIN mailbox_access_grants mag
-      ON mag.mailbox_id = mb.id AND mag.workspace_id = mb.workspace_id
-    WHERE mb.workspace_id = ? AND lower(mb.address) = lower(?)
-      AND mb.status = 'active' AND wd.verification_status IN ('verified', 'legacy_unverified')
-      AND w.status = 'active'
-      AND mag.user_id = ? AND mag.status = 'active'
-    LIMIT 1
-  `).bind(workspaceId, address, userId).first<{ id: string }>()
-  if (!mailbox) throw createError({ statusCode: 403, statusMessage: 'Aucun accès à cette boîte mail.' })
-  return mailbox.id
-}

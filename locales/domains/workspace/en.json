@@ -97,6 +97,12 @@
     }
   },
   "workspace": {
+    "primarySender": "Default sender address",
+    "primarySenderHint": "For new messages in this workspace. Replies prefer the address that received the message.",
+    "noSender": "None of your mailboxes can send messages yet.",
+    "saveSender": "Set as default",
+    "senderSaved": "Default address saved.",
+    "senderFailed": "Could not change the default address. Reload the page.",
     "kicker": "workspace management",
     "title": "Manage workspace",
     "description": "Manage members, roles, and invitations for the active workspace.",

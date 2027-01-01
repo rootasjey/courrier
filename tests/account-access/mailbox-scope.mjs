@@ -41,6 +41,30 @@ export async function runMailboxScopeChecks(context) {
     })).data, { deleted: true })
   })
 
+  await check('workspace senders respect grants, default, reply envelope and explicit draft choice', async () => {
+    const cookie = state.memberCookie
+    const get = await request('/api/mailboxes/senders', { cookie })
+    assert.equal(get.response.status, 200, JSON.stringify(get.data))
+    assert.equal(get.data.suggestedId, 'mailbox-sender')
+    assert.deepEqual(get.data.senders.map(row => row.address), ['other@alpha.test', 'inbox@alpha.test'])
+    assert.equal((await request('/api/mailboxes/senders?replyTo=message-a1', { cookie })).data.suggestedId, 'mailbox-a1')
+    assert.equal((await request('/api/mailboxes/senders?replyTo=message-b1', { cookie })).response.status, 404)
+    assert.equal((await request('/api/workspace/primary-sender', { method: 'PUT', cookie, body: { senderId: 'mailbox-a1' } })).response.status, 403)
+
+    const create = await request('/api/outgoing-drafts', { method: 'POST', cookie, body: { subject: 'Test' } })
+    assert.equal(create.data.senderId, 'mailbox-sender')
+    const draftUrl = '/api/outgoing-drafts/' + create.data.id
+    const body = { subject: 'Test', to: '', content: { type: 'doc', content: [] }, senderId: 'mailbox-a1' }
+    assert.equal((await request(draftUrl, { method: 'PATCH', cookie, body })).response.status, 200)
+    assert.equal((await request(draftUrl, { cookie })).data.senderId, 'mailbox-a1')
+    for (const senderId of ['mailbox-b1', 'mailbox-a2', 'courrier-test@verbatims.cc']) {
+      assert.equal((await request('/api/outgoing-drafts', { method: 'POST', cookie, body: { senderId } })).response.status, 403)
+      assert.equal((await request(draftUrl, { method: 'PATCH', cookie, body: { ...body, senderId } })).response.status, 403)
+      assert.equal((await request('/api/messages/message-a1/draft', { method: 'PUT', cookie, body: { textBody: 'Test', senderId } })).response.status, 403)
+    }
+    await request(draftUrl, { method: 'DELETE', cookie })
+  })
+
   await check('mail export contains only messages from explicitly granted mailboxes', async () => {
     const result = await request('/api/export', { cookie: state.memberCookie, readBody: false })
     assert.equal(result.response.status, 200)
@@ -97,7 +121,10 @@ export async function runMailboxScopeChecks(context) {
       method: 'DELETE', cookie: state.memberCookie,
     })).data, { deleted: false })
 
-    const deniedSend = await request('/api/outgoing-drafts/draft-a1/send', { method: 'POST', cookie: state.memberCookie })
+    const deniedSend = await request('/api/outgoing-drafts/draft-a1/send', {
+      method: 'POST', cookie: state.memberCookie,
+      body: { senderId: 'mailbox-a2', senderAddress: 'hidden@alpha.test', updatedAt: 'v1' },
+    })
     assert.equal(deniedSend.response.status, 403)
 
     const hiddenReply = await request('/api/messages/message-a2/draft', { cookie: state.memberCookie })
@@ -179,6 +206,7 @@ export async function runMailboxScopeChecks(context) {
 
     const readableRoutes = routes.filter(({ method, path: route }) => method === 'GET'
       && route !== '/api/export'
+      && route !== '/api/mailboxes/senders'
       && route !== '/api/workspace/management'
       && route !== '/api/workspace/mailbox-access'
       && route !== '/api/account/passkeys'
@@ -190,6 +218,7 @@ export async function runMailboxScopeChecks(context) {
       assert.notEqual(result.response.status, 403, `Viewer was unexpectedly denied read access to GET ${route}.`)
     }
 
+    assert.equal((await request('/api/mailboxes/senders', { cookie: state.viewerCookie })).response.status, 403)
     assert.equal((await request('/api/workspace/management', { cookie: state.viewerCookie })).response.status, 403)
     assert.equal((await request('/api/workspace/mailbox-access', { cookie: state.viewerCookie })).response.status, 403)
 

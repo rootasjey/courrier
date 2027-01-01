@@ -1,6 +1,7 @@
 import type { MailStorageBindings } from '../../utils/mail-store'
 import { renderOutgoingDraft, validateOutgoingDraftContent, type OutgoingDraftAttachment, type TiptapNode } from '../../utils/outgoing-draft-content'
 import { getWorkspaceUserFromContext, workspaceOutgoingDraftScope } from '../../utils/account-auth'
+import { requireSender } from '../../utils/sender-identities'
 
 export default defineEventHandler(async (event) => {
   const user = getWorkspaceUserFromContext(event)
@@ -15,13 +16,14 @@ export default defineEventHandler(async (event) => {
   `).bind(id, user.activeWorkspaceId).first<{ allowed: number }>()
   if (!accessible) throw createError({ statusCode: 404, statusMessage: 'Ce brouillon est introuvable.' })
 
-  const body = await readBody<{ to?: unknown, cc?: unknown, bcc?: unknown, subject?: unknown, content?: unknown }>(event)
+  const body = await readBody<{ senderId?: unknown, to?: unknown, cc?: unknown, bcc?: unknown, subject?: unknown, content?: unknown }>(event)
   if (typeof body?.to !== 'string' || body.to.length > 4_000 || (body.cc !== undefined && (typeof body.cc !== 'string' || body.cc.length > 4_000)) || (body.bcc !== undefined && (typeof body.bcc !== 'string' || body.bcc.length > 4_000))) {
     throw createError({ statusCode: 400, statusMessage: 'Le champ des destinataires est invalide ou trop long.' })
   }
   if (typeof body?.subject !== 'string' || body.subject.length > 998) {
     throw createError({ statusCode: 400, statusMessage: 'L’objet est invalide ou trop long.' })
   }
+  const sender = body.senderId === undefined ? null : await requireSender(bindings, user, body.senderId)
   let contentJson: string
   try { contentJson = JSON.stringify(body.content) } catch { throw createError({ statusCode: 400, statusMessage: 'Le contenu du message est invalide.' }) }
   if (contentJson.length > 200_000) throw createError({ statusCode: 413, statusMessage: 'Le brouillon est trop volumineux.' })
@@ -38,9 +40,9 @@ export default defineEventHandler(async (event) => {
   const cc = typeof body.cc === 'string' ? body.cc.trim() : ''
   const bcc = typeof body.bcc === 'string' ? body.bcc.trim() : ''
   const saved = await bindings.DB.prepare(`
-    UPDATE outgoing_drafts SET to_address = ?, cc_address = ?, bcc_address = ?, subject = ?, content_json = ?, html_body = ?, text_body = ?, updated_at = ?
+    UPDATE outgoing_drafts SET sender_mailbox_id = coalesce(?, sender_mailbox_id), to_address = ?, cc_address = ?, bcc_address = ?, subject = ?, content_json = ?, html_body = ?, text_body = ?, updated_at = ?
     WHERE id = ? AND status = 'draft' AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
-  `).bind(body.to.trim(), cc, bcc, body.subject.trim(), contentJson, rendered.html, rendered.text, updatedAt, id, user.activeWorkspaceId).run()
+  `).bind(sender?.id ?? null, body.to.trim(), cc, bcc, body.subject.trim(), contentJson, rendered.html, rendered.text, updatedAt, id, user.activeWorkspaceId).run()
   if (!saved.meta.changes) throw createError({ statusCode: 409, statusMessage: 'Ce brouillon est en cours d’envoi et ne peut plus être modifié.' })
   return { id, to: body.to.trim(), cc, bcc, subject: body.subject.trim(), content: body.content, status: 'draft', updatedAt }
 })

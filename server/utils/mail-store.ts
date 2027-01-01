@@ -8,6 +8,7 @@ export type MailStorageBindings = {
   DB: D1Database
   MAIL_STORE: R2Bucket
   EMAIL?: SendEmail
+  CORRESPONDENCE?: Pick<SendEmail, 'send'>
   COURRIER_LEGACY_FORWARD_TO?: string
 }
 

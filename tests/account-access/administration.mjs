@@ -58,6 +58,11 @@ export async function runAdministrationChecks(context) {
     assert.equal(session.data.requiresAdminMfa, true)
     assert.equal(session.data.adminMfaConfigured, false)
     assert.equal(session.data.adminMfaVerified, false)
+    const primaryChange = await request('/api/workspace/primary-sender', {
+      method: 'PUT', cookie: state.adminCookie, body: { senderId: 'mailbox-a1' },
+    })
+    assert.equal(primaryChange.response.status, 403)
+    assert.equal(primaryChange.data.data?.code ?? primaryChange.data.code, 'mfa_required')
     assert.equal((await request('/api/admin/overview', { cookie: state.adminCookie })).response.status, 403)
     assert.equal((await request('/api/admin/platform-admins', { cookie: state.adminCookie })).response.status, 403)
   })
@@ -127,6 +132,15 @@ export async function runAdministrationChecks(context) {
 
   assert.equal(bootstrapVerification.response.status, 200, JSON.stringify(bootstrapVerification.data))
   state.adminCookie = bootstrapVerification.cookie
+
+  await check('a verified owner can select only an authorized primary sender within the active workspace', async () => {
+    const cookie = state.adminCookie
+    const update = senderId => request('/api/workspace/primary-sender', { cookie, method: 'PUT', body: { senderId } })
+    assert.equal((await update('mailbox-b1')).response.status, 403)
+    assert.equal((await update('mailbox-a1')).response.status, 200)
+    assert.equal((await request('/api/mailboxes/senders', { cookie: state.memberCookie })).data.suggestedId, 'mailbox-a1')
+    assert.equal((await update('mailbox-sender')).response.status, 200)
+  })
 
   await check('full-domain mailbox grants expose the shared sender rule and thread title', async () => {
     const messages = await request('/api/messages', { cookie: state.adminCookie })

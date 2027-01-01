@@ -23,6 +23,7 @@
             <span class="draft-avatar" aria-hidden="true">{{ avatarLabel(draft.to) }}</span>
             <span class="draft-copy">
               <strong>{{ draft.subject || $t('drafts.noSubject') }}</strong>
+              <span v-if="draft.senderAddress" class="draft-meta">{{ $t('composer.from') }} {{ draft.senderAddress }}</span>
               <span class="draft-meta">{{ recipientSummary(draft.to) }}<template v-if="draft.cc || draft.bcc"> · {{ $t('drafts.ccBcc') }}</template><template v-if="draft.attachmentCount"> · {{ $t(draft.attachmentCount === 1 ? 'drafts.attachmentOne' : 'drafts.attachmentMany', { count: draft.attachmentCount }) }}</template></span>
               <span v-if="draft.preview" class="draft-preview">{{ draft.preview }}</span>
             </span>
@@ -110,6 +111,7 @@
 <script setup lang="ts">
 import { draftReadOnlyContent } from '~/utils/draft-read-only-content'
 type DraftSummary = {
+  senderAddress: string | null
   id: string
   to: string
   cc: string

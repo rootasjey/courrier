@@ -96,7 +96,10 @@ async function seedDatabase(configPath, persistPath) {
     `DELETE FROM mailboxes WHERE id = 'legacy-sender-courrier-test-verbatims-cc';`,
     `INSERT INTO workspaces (id,name,status,created_at,updated_at) VALUES ('workspace-one','Workspace One','active',${sql(now)},${sql(now)}),('workspace-two','Workspace Two','active',${sql(now)},${sql(now)});`,
     `INSERT INTO workspace_domains (id,workspace_id,domain,verification_status,created_at) VALUES ('domain-alpha','workspace-one','alpha.test','verified',${sql(now)}),('domain-beta','workspace-two','beta.test','verified',${sql(now)}),('domain-sender','workspace-one','sender.test','verified',${sql(now)}),('domain-pending','workspace-one','pending.test','pending',${sql(now)}),('domain-expired','workspace-one','expired.test','pending',${sql(now)});`,
-    `INSERT INTO mailboxes (id,workspace_id,domain_id,address,status,created_at) VALUES ('mailbox-a1','workspace-one','domain-alpha','inbox@alpha.test','active',${sql(now)}),('mailbox-a2','workspace-one','domain-alpha','hidden@alpha.test','active',${sql(now)}),('mailbox-b1','workspace-two','domain-beta','other@beta.test','active',${sql(now)}),('mailbox-sender','workspace-one','domain-sender','courrier-test@verbatims.cc','active',${sql(now)});`,
+    `INSERT INTO mailboxes (id,workspace_id,domain_id,address,status,created_at) VALUES ('mailbox-a1','workspace-one','domain-alpha','inbox@alpha.test','active',${sql(now)}),('mailbox-a2','workspace-one','domain-alpha','hidden@alpha.test','active',${sql(now)}),('mailbox-b1','workspace-two','domain-beta','other@beta.test','active',${sql(now)}),('mailbox-sender','workspace-one','domain-alpha','other@alpha.test','active',${sql(now)});`,
+    `INSERT INTO mailbox_senders (mailbox_id,workspace_id,address,transport)
+       SELECT id,workspace_id,address,'correspondence' FROM mailboxes WHERE id IN ('mailbox-a1','mailbox-a2','mailbox-b1','mailbox-sender');`,
+    `INSERT INTO workspace_primary_senders (workspace_id,mailbox_id) VALUES ('workspace-one','mailbox-sender'),('workspace-two','mailbox-b1');`,
     `INSERT INTO workspace_memberships (id,workspace_id,user_id,role,status,created_at) VALUES ('membership-admin','workspace-one','00000000-0000-4000-8000-000000000101','owner','active',${sql(now)}),('membership-member-one','workspace-one','00000000-0000-4000-8000-000000000102','member','active',${sql(now)}),('membership-member-two','workspace-two','00000000-0000-4000-8000-000000000102','member','active',${sql(later)}),('00000000-0000-4000-8000-000000000201','workspace-one','00000000-0000-4000-8000-000000000103','viewer','active',${sql(now)}),('membership-workspace-admin','workspace-two','00000000-0000-4000-8000-000000000104','admin','active',${sql(now)});`,
     `INSERT INTO users (id,email,display_name,status,session_version,created_at,updated_at) VALUES ('00000000-0000-4000-8000-000000000105','pending@example.test','Pending Account','pending',1,${sql(now)},${sql(now)}),('00000000-0000-4000-8000-000000000106','suspended-admin@example.test','Suspended Admin','suspended',1,${sql(now)},${sql(now)});`,
     `INSERT INTO platform_admins (user_id,created_at,created_by_user_id) VALUES ('00000000-0000-4000-8000-000000000101',${sql(now)},NULL),('00000000-0000-4000-8000-000000000106',${sql(now)},'00000000-0000-4000-8000-000000000101'),('00000000-0000-4000-8000-000000000107',${sql(now)},'00000000-0000-4000-8000-000000000101');`,
@@ -470,6 +473,8 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     await waitFor("document.querySelector('.compose-window')", 'member compose button')
     await waitFor("document.querySelector('.compose-subject-input')", 'member composer subject field')
     assert.equal(await evaluate("Boolean(document.querySelector('.compose-subject-input'))"), true)
+    await waitFor("document.querySelector('.compose-window .mail-sender select')?.value === 'mailbox-sender'", 'workspace default sender')
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.compose-window .mail-sender option:not(:disabled)')).map(o => o.textContent.trim())"), ['other@alpha.test', 'inbox@alpha.test'])
     assert.ok(!requestLog.some(item => /\/send(?:\?|$)/u.test(item.url)), 'Opening the composer must not send email.')
 
     await navigate('/mail/inbox')
@@ -500,6 +505,7 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'r', code: 'KeyR', windowsVirtualKeyCode: 82 })
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'r', code: 'KeyR', windowsVirtualKeyCode: 82 })
     await waitFor("document.querySelector('.reply-composer textarea')", 'member reply action')
+    await waitFor("document.querySelector('.reply-composer .mail-sender select')?.value === 'mailbox-a1'", 'reply uses the receiving mailbox')
     assert.ok(!requestLog.some(item => /\/send(?:\?|$)/u.test(item.url)), 'Opening a reply must not send email.')
 
     await clickSelector('.reply-secondary')
@@ -611,7 +617,11 @@ try {
       migrations_dir: path.join(root, 'migrations'),
     }],
     r2_buckets: [{ binding: 'MAIL_STORE', bucket_name: 'courrier-auth-test' }],
-    send_email: [{ name: 'EMAIL', allowed_sender_addresses: ['courrier-test@verbatims.cc'] }],
+    // Local simulator only. No successful send is made through these bindings.
+    send_email: [
+      { name: 'EMAIL', allowed_sender_addresses: ['courrier-test@verbatims.cc'] },
+      { name: 'CORRESPONDENCE', allowed_sender_addresses: ['inbox@alpha.test', 'other@alpha.test', 'other@beta.test'], destination_address: 'local@example.test' },
+    ],
   }, null, 2))
 
   const isolatedBuildDirectory = path.join(root, '.nuxt-auth-test')

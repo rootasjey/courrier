@@ -1,5 +1,6 @@
 import type { MailStorageBindings } from '../../../utils/mail-store'
-import { getWorkspaceUserFromContext, workspaceDomainScope, workspaceReplyDraftScope } from '../../../utils/account-auth'
+import { getWorkspaceUserFromContext, workspaceReplyDraftScope } from '../../../utils/account-auth'
+import { allowedSenders } from '../../../utils/sender-identities'
 
 export default defineEventHandler(async (event) => {
   const user = getWorkspaceUserFromContext(event)
@@ -12,12 +13,15 @@ export default defineEventHandler(async (event) => {
   if (!messageId) throw createError({ statusCode: 400, statusMessage: 'Message manquant.' })
 
   const draft = await bindings.DB.prepare(`
-    SELECT drafts.id, drafts.to_address, drafts.subject, drafts.text_body, drafts.status, drafts.updated_at
+    SELECT drafts.id, drafts.sender_mailbox_id, drafts.to_address, drafts.subject, drafts.text_body, drafts.status, drafts.updated_at
     FROM drafts
     WHERE drafts.reply_to_message_id = ? AND ${workspaceReplyDraftScope('drafts', user.id)}
-  `).bind(messageId, user.activeWorkspaceId).first<{ id: string, to_address: string, subject: string, text_body: string, status: 'draft' | 'sending', updated_at: string }>()
+  `).bind(messageId, user.activeWorkspaceId).first<{ id: string, sender_mailbox_id: string | null, to_address: string, subject: string, text_body: string, status: 'draft' | 'sending', updated_at: string }>()
 
-  return draft
-    ? { id: draft.id, to: draft.to_address, subject: draft.subject, textBody: draft.text_body, status: draft.status, updatedAt: draft.updated_at }
-    : null
+  if (!draft) return null
+  const sender = (await allowedSenders(bindings, user)).find(row => row.id === draft.sender_mailbox_id)
+  return {
+    id: draft.id, senderId: sender?.id ?? null, to: draft.to_address, subject: draft.subject,
+    textBody: draft.text_body, status: draft.status, updatedAt: draft.updated_at,
+  }
 })

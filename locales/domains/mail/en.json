@@ -305,7 +305,6 @@
     "sendReplyTitle": "Send this reply?",
     "sendCheck": "Review before sending",
     "verifyRecipient": "Check the recipient and message before confirming.",
-    "replyWillSend": "It will be sent from courrier-test@verbatims.cc to {recipient}.",
     "continueWriting": "Keep writing",
     "sending": "Sending…",
     "mergeTitle": "Merge these threads?",
@@ -410,6 +409,9 @@
     "noRecipients": "No recipients"
   },
   "composer": {
+    "from": "From",
+    "chooseSender": "Choose a sender address",
+    "noSender": "No sender address is available yet.",
     "newMessage": "New message",
     "draftInProgress": "Changes waiting to be saved",
     "resumeWriting": "Resume writing",
@@ -460,9 +462,6 @@
     "confirmSendTitle": "Send this message?",
     "confirmSendDescription": "Check the recipients before confirming the send.",
     "reviewBeforeSend": "Review before sending",
-    "willSendFrom": "It will be sent from",
-    "ccTo": "Cc",
-    "bccTo": "Bcc",
     "continueWriting": "Continue writing",
     "confirmSend": "Confirm send",
     "deleteDraftTitle": "Delete this draft?",

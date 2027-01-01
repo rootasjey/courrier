@@ -1,5 +1,6 @@
 import type { MailStorageBindings } from '../../../utils/mail-store'
-import { getWorkspaceUserFromContext, workspaceDomainScope, workspaceMessageScope, workspaceReplyDraftScope } from '../../../utils/account-auth'
+import { getWorkspaceUserFromContext, workspaceMessageScope, workspaceReplyDraftScope } from '../../../utils/account-auth'
+import { requireSender } from '../../../utils/sender-identities'
 
 type ReplyTarget = {
   id: string
@@ -30,7 +31,7 @@ export default defineEventHandler(async (event) => {
   const messageId = getRouterParam(event, 'id')
   if (!messageId) throw createError({ statusCode: 400, statusMessage: 'Message manquant.' })
 
-  const body = await readBody<{ textBody?: unknown }>(event)
+  const body = await readBody<{ senderId?: unknown, textBody?: unknown }>(event)
   if (typeof body?.textBody !== 'string' || body.textBody.length > 100_000) {
     throw createError({ statusCode: 400, statusMessage: 'Le texte du brouillon est invalide ou trop long.' })
   }
@@ -50,6 +51,8 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'L’adresse de réponse est invalide.' })
   }
 
+  // Saving an unsent reply is still possible when no sender is available.
+  const sender = body.senderId == null ? null : await requireSender(bindings, user, body.senderId, target.mailbox_domain)
   const existing = await bindings.DB.prepare(`
     SELECT status FROM drafts WHERE reply_to_message_id = ?
       AND ${workspaceReplyDraftScope('drafts', user.id)}
@@ -61,24 +64,25 @@ export default defineEventHandler(async (event) => {
   const now = new Date().toISOString()
   const id = crypto.randomUUID()
   const saved = await bindings.DB.prepare(`
-    INSERT INTO drafts (id, reply_to_message_id, mailbox_domain, to_address, subject, text_body, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO drafts (id, reply_to_message_id, mailbox_domain, to_address, subject, text_body, created_at, updated_at, sender_mailbox_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(reply_to_message_id) DO UPDATE SET
       to_address = excluded.to_address,
       subject = excluded.subject,
       text_body = excluded.text_body,
+      sender_mailbox_id = excluded.sender_mailbox_id,
       updated_at = excluded.updated_at
     WHERE drafts.status = 'draft'
-  `).bind(id, messageId, target.mailbox_domain, to, replySubject(target.subject), body.textBody, now, now).run()
+  `).bind(id, messageId, target.mailbox_domain, to, replySubject(target.subject), body.textBody, now, now, sender?.id ?? null).run()
   if (!saved.meta.changes) {
     throw createError({ statusCode: 409, statusMessage: 'Cet envoi a déjà commencé ; le brouillon ne peut plus être modifié.' })
   }
 
   const draft = await bindings.DB.prepare(`
-    SELECT drafts.id, drafts.to_address, drafts.subject, drafts.text_body, drafts.status, drafts.updated_at
+    SELECT drafts.id, drafts.sender_mailbox_id, drafts.to_address, drafts.subject, drafts.text_body, drafts.status, drafts.updated_at
     FROM drafts WHERE drafts.reply_to_message_id = ?
       AND ${workspaceReplyDraftScope('drafts', user.id)}
-  `).bind(messageId, user.activeWorkspaceId).first<{ id: string, to_address: string, subject: string, text_body: string, status: 'draft' | 'sending', updated_at: string }>()
+  `).bind(messageId, user.activeWorkspaceId).first<{ id: string, sender_mailbox_id: string | null, to_address: string, subject: string, text_body: string, status: 'draft' | 'sending', updated_at: string }>()
 
-  return { id: draft!.id, to: draft!.to_address, subject: draft!.subject, textBody: draft!.text_body, status: draft!.status, updatedAt: draft!.updated_at }
+  return { id: draft!.id, senderId: draft!.sender_mailbox_id === sender?.id ? sender.id : null, to: draft!.to_address, subject: draft!.subject, textBody: draft!.text_body, status: draft!.status, updatedAt: draft!.updated_at }
 })

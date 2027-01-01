@@ -7,6 +7,7 @@ export type WorkspaceMailPermission =
   | 'mail.trash'
   | 'mail.export'
   | 'members.manage'
+  | 'workspace.settings.manage'
 
 const accountEndpoints = new Set([
   'GET /api/_auth/session',
@@ -48,6 +49,7 @@ export function isPublicInvitationEndpoint(path: string, method: string) {
 
 export function isWorkspaceManagementEndpoint(path: string, method: string) {
   const normalizedMethod = method.toUpperCase()
+  if (path === '/api/workspace/primary-sender') return normalizedMethod === 'PUT'
   if (path === '/api/workspace/management') return normalizedMethod === 'GET'
   if (path === '/api/workspace/mailbox-access') return ['GET', 'POST', 'DELETE'].includes(normalizedMethod)
   if (path === '/api/workspace/invitations') return normalizedMethod === 'POST'
@@ -84,6 +86,7 @@ export function isPlatformAdminEndpoint(path: string, method: string) {
 export function permissionFor(path: string, method: string): WorkspaceMailPermission | null {
   const normalizedMethod = method.toUpperCase()
   if (normalizedMethod === 'GET' || normalizedMethod === 'HEAD') {
+    if (path === '/api/mailboxes/senders') return 'mail.write'
     if (path === '/api/export') return 'mail.export'
     if (path === '/api/messages' || path === '/api/search' || path === '/api/files' || path === '/api/outgoing-drafts'
       || path === '/api/contacts' || path === '/api/contacts/profile' || path === '/api/contacts/suggestions' || path === '/api/contacts/avatars'

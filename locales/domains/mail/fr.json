@@ -305,7 +305,6 @@
     "sendReplyTitle": "Envoyer cette réponse ?",
     "sendCheck": "Vérification avant envoi",
     "verifyRecipient": "Vérifie le destinataire et le contenu avant de confirmer l’envoi.",
-    "replyWillSend": "Elle sera envoyée depuis courrier-test@verbatims.cc à {recipient}.",
     "continueWriting": "Continuer à écrire",
     "sending": "Envoi…",
     "mergeTitle": "Fusionner ces fils ?",
@@ -410,6 +409,9 @@
     "noRecipients": "Aucun destinataire"
   },
   "composer": {
+    "from": "De",
+    "chooseSender": "Choisis une adresse d’envoi",
+    "noSender": "Aucune adresse d’envoi autorisée pour le moment.",
     "newMessage": "Nouveau message",
     "draftInProgress": "Modifications à enregistrer",
     "resumeWriting": "Reprendre la rédaction",
@@ -460,9 +462,6 @@
     "confirmSendTitle": "Envoyer ce message ?",
     "confirmSendDescription": "Vérifie les destinataires avant de confirmer l’envoi.",
     "reviewBeforeSend": "Vérification avant envoi",
-    "willSendFrom": "Il sera envoyé depuis",
-    "ccTo": "en copie à",
-    "bccTo": "et en copie cachée à",
     "continueWriting": "Continuer à écrire",
     "confirmSend": "Confirmer l’envoi",
     "deleteDraftTitle": "Supprimer ce brouillon ?",

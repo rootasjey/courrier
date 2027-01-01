@@ -9,13 +9,15 @@ type BoundStatement = {
 }
 
 export class ConcurrentD1 {
-  readonly sqlite = new DatabaseSync(':memory:')
+  readonly sqlite: DatabaseSync
   private readonly reportsChanges: boolean
   private readonly waitForConcurrentSelects: boolean
 
-  constructor(reportsChanges = true, waitForConcurrentSelects = true) {
+  constructor(reportsChanges = true, waitForConcurrentSelects = true, database?: DatabaseSync) {
     this.reportsChanges = reportsChanges
     this.waitForConcurrentSelects = waitForConcurrentSelects
+    this.sqlite = database ?? new DatabaseSync(':memory:')
+    if (database) return
     this.sqlite.exec(`
       PRAGMA foreign_keys = ON;
       CREATE TABLE workspaces (
