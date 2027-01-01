@@ -1,5 +1,6 @@
 import {
   getThreadGrouping,
+  threadDeliveryColumns,
   type ManualThreadMergeMember,
   type ThreadableMessage,
 } from '../../../utils/threading.ts'
@@ -54,7 +55,7 @@ export default defineEventHandler(async (event) => {
 
   const [messagesResult, mergesResult] = await Promise.all([
     bindings.DB.prepare(`
-      SELECT id, message_id, mailbox_domain, folder, in_reply_to,
+      SELECT id, ${threadDeliveryColumns}, mailbox_domain, folder, in_reply_to,
         references_header, sender_address, is_set_aside, is_reply_later, trashed_at
       FROM messages
       WHERE folder IN ('Imbox', 'The Feed', 'Paper Trail')

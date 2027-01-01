@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -149,6 +150,7 @@ class TestD1 {
         disposition TEXT
       );
     `)
+    this.sqlite.exec(readFileSync(new URL('../migrations/0043_mailbox_deliveries.sql', import.meta.url), 'utf8'))
   }
 
   prepare(sql: string) {
@@ -165,7 +167,7 @@ class TestD1 {
         return statement
       },
       async first<T>() {
-        if (thisD1.failSetAsideLookup && sql.includes('SELECT 1 AS linked')) {
+        if (thisD1.failSetAsideLookup && sql.includes('SELECT folder, is_set_aside, is_reply_later FROM (')) {
           throw new Error('lookup Set Aside indisponible')
         }
         return thisD1.sqlite.prepare(sql).get(...statement.values as never[]) as T | undefined ?? null

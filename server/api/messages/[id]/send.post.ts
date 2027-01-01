@@ -93,7 +93,8 @@ export default defineEventHandler(async (event) => {
 
   let row = await bindings.DB.prepare(`
     SELECT drafts.id AS draft_id, drafts.to_address, drafts.subject, drafts.text_body, drafts.status,
-      messages.id, messages.message_id, messages.in_reply_to, messages.references_header,
+      messages.id, coalesce(messages.rfc_message_id, messages.message_id) AS message_id,
+      messages.in_reply_to, messages.references_header,
       messages.sender_name, messages.sender_address, messages.envelope_from, messages.folder,
       messages.mailbox_domain, messages.trashed_at, messages.is_reply_later
     FROM drafts
@@ -128,7 +129,8 @@ export default defineEventHandler(async (event) => {
   // just before the claim must be included in the message we send.
   const claimedRow = await bindings.DB.prepare(`
     SELECT drafts.id AS draft_id, drafts.to_address, drafts.subject, drafts.text_body, drafts.status,
-      messages.id, messages.message_id, messages.in_reply_to, messages.references_header,
+      messages.id, coalesce(messages.rfc_message_id, messages.message_id) AS message_id,
+      messages.in_reply_to, messages.references_header,
       messages.sender_name, messages.sender_address, messages.envelope_from, messages.folder,
       messages.mailbox_domain, messages.trashed_at, messages.is_reply_later
     FROM drafts
@@ -192,11 +194,12 @@ export default defineEventHandler(async (event) => {
         INSERT INTO messages (
           id, message_id, envelope_from, envelope_to, sender_name, sender_address,
           subject, sent_at, received_at, in_reply_to, references_header, text_body,
-          raw_object_key, mailbox_domain, folder, screener_state, is_read, trashed_at, is_outgoing
-        ) VALUES (?, ?, ?, ?, 'Courrier', ?, ?, ?, ?, ?, ?, ?, ?, 'verbatims.cc', ?, 'cleared', 1, NULL, 1)
+          raw_object_key, mailbox_domain, folder, screener_state, is_read, trashed_at, is_outgoing,
+          reply_source_id
+        ) VALUES (?, ?, ?, ?, 'Courrier', ?, ?, ?, ?, ?, ?, ?, ?, 'verbatims.cc', ?, 'cleared', 1, NULL, 1, ?)
       `).bind(
         id, result.messageId, fromAddress, row.to_address, fromAddress, replySubject(row.subject),
-        sentAt, sentAt, row.message_id, references.join(' '), row.text_body, rawObjectKey, row.folder,
+        sentAt, sentAt, row.message_id, references.join(' '), row.text_body, rawObjectKey, row.folder, row.id,
       ),
       bindings.DB.prepare(`DELETE FROM drafts WHERE id = ? AND mailbox_domain = ?
         AND ${workspaceReplyDraftScope('drafts', user.id)}`)

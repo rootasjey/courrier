@@ -7,10 +7,12 @@ import { pathToFileURL } from 'node:url'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline/promises'
 import PostalMime from 'postal-mime'
+import { resolveLegacyMergeMembers } from '../server/utils/threading.ts'
+import { deliveryAddress, deliveryFingerprintInput } from '../shared/utils/inbound-delivery.ts'
 
 const FORMAT = 'courrier-mailbox-export'
-const VERSION = 4
-const SUPPORTED_VERSIONS = new Set([1, 2, 3, VERSION])
+const VERSION = 5
+const SUPPORTED_VERSIONS = new Set([1, 2, 3, 4, VERSION])
 const MAX_DIRECTORY_BYTES = 64 * 1024 * 1024
 const MAX_ENTRY_BYTES = 64 * 1024 * 1024
 const MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024
@@ -148,6 +150,7 @@ function validateManifest(manifest, files) {
 
   const ids = new Set()
   const messageIds = new Set()
+  const incomingKeys = new Set()
   const messageByMessageId = new Map()
   const rawKeys = new Set()
   const expectedFiles = new Set(['README.txt', 'manifest.json'])
@@ -159,6 +162,15 @@ function validateManifest(manifest, files) {
     if (ids.has(message.id)) errors.push(`Message en double : ${message.id}`)
     ids.add(message.id)
     if (typeof message.message_id !== 'string' || !message.message_id || messageIds.has(message.message_id)) errors.push(`Message-ID manquant ou dupliqué : ${message.id}`)
+    if (message.rfc_message_id != null && (
+      message.is_outgoing || message.message_id !== message.id
+      || typeof message.rfc_message_id !== 'string' || !message.rfc_message_id.trim()
+    )) errors.push(`Clé de livraison invalide : ${message.id}`)
+    if (!message.is_outgoing && typeof message.envelope_to === 'string') {
+      const delivery = JSON.stringify([deliveryAddress(message.envelope_to), message.rfc_message_id ?? message.message_id])
+      if (incomingKeys.has(delivery)) errors.push(`Livraison en double pour la même boîte : ${message.id}`)
+      incomingKeys.add(delivery)
+    }
     messageIds.add(message.message_id)
     messageByMessageId.set(message.message_id, message)
     if (message.original !== `messages/${message.id}.eml` || !files.has(message.original)) {
@@ -232,6 +244,23 @@ function validateManifest(manifest, files) {
   requiredStrings(manifest.contactNotes, ['contact_id', 'body', 'created_by_name', 'updated_by_name', 'created_at', 'updated_at'], 'contactNotes')
   requiredStrings(manifest.workspaceTags, ['id', 'name', 'color', 'created_at', 'updated_at'], 'workspaceTags')
   requiredStrings(manifest.messageTags, ['tag_id', 'message_id', 'assigned_at'], 'messageTags')
+  // Restore historical virtual roots only if the archive itself contains
+  // a matching legacy descendant in that domain and folder.
+  if (!errors.length && manifest.threadMergeMembers.length) {
+    const merges = new Map(manifest.threadMerges.map(merge => [merge.id, merge]))
+    const scoped = manifest.threadMergeMembers.map(member => ({
+      ...member,
+      mailbox_domain: merges.get(member.merge_id)?.mailbox_domain ?? '',
+      folder: merges.get(member.merge_id)?.folder ?? '',
+    }))
+    const rows = manifest.messages.map(message => ({
+      ...message,
+      thread_mailbox: deliveryAddress(message.is_outgoing ? message.envelope_from : message.envelope_to),
+    }))
+    manifest.threadMergeMembers = resolveLegacyMergeMembers(rows, scoped)
+      .map(({ merge_id, root_message_id }) => ({ merge_id, root_message_id }))
+  }
+
   uniqueRows(manifest.senderRules, row => `${row.mailbox_domain}\0${row.sender_address}`, 'senderRules')
   uniqueRows(manifest.blockedSenders, row => `${row.mailbox_domain}\0${row.sender_address}`, 'blockedSenders')
   uniqueRows(manifest.senderRuleChanges, row => row.id, 'senderRuleChanges')
@@ -248,6 +277,17 @@ function validateManifest(manifest, files) {
   uniqueRows(manifest.messageTags, row => `${row.tag_id}\0${row.message_id}`, 'messageTags')
   const tagIds = new Set(manifest.workspaceTags.map(tag => tag.id))
   const manifestMessageIds = new Set(manifest.messages.map(message => message.id))
+  const byId = new Map(manifest.messages.map(message => [message.id, message]))
+  for (const message of manifest.messages) {
+    if (message.reply_source_id == null) continue
+    const source = byId.get(message.reply_source_id)
+    if (!message.is_outgoing || !source || source === message
+      || source.mailbox_domain !== message.mailbox_domain
+      || (source.rfc_message_id ?? source.message_id) !== message.in_reply_to) {
+      errors.push(`Source de réponse invalide : ${message.id}`)
+    }
+  }
+
   for (const assignment of manifest.messageTags) {
     if (!tagIds.has(assignment.tag_id)) errors.push(`Tag introuvable dans l’attribution : ${assignment.tag_id}`)
     if (!manifestMessageIds.has(assignment.message_id)) errors.push(`Message introuvable dans l’attribution : ${assignment.message_id}`)
@@ -317,7 +357,7 @@ function validateManifest(manifest, files) {
 
 function normalizeManifest(manifest) {
   if (!manifest || manifest.format !== FORMAT || !SUPPORTED_VERSIONS.has(manifest.version)) {
-    throw new Error(`Format attendu : ${FORMAT} v1, v2, v3 ou v${VERSION}.`)
+    throw new Error(`Format attendu : ${FORMAT} v1, v2, v3, v4 ou v${VERSION}.`)
   }
   const sourceVersion = manifest.version
   if (sourceVersion === VERSION) return { manifest, sourceVersion }
@@ -337,6 +377,8 @@ function normalizeManifest(manifest) {
     })
     return {
       ...message,
+      rfc_message_id: null,
+      reply_source_id: null,
       is_outgoing: message.is_outgoing ?? message.raw_object_key?.endsWith('/sent-copy.eml') ?? false,
       attachments: attachments.map((attachment, index) => ({
         ...attachment,
@@ -344,6 +386,16 @@ function normalizeManifest(manifest) {
       })),
     }
   })
+
+  // Before v5 the wire ID was unique. Mirror the 0043 backfill.
+  const legacyParents = new Map(normalizedMessages.map(message => [message.message_id, message]))
+  for (const message of normalizedMessages) {
+    if (!message.is_outgoing || !message.in_reply_to) continue
+    const source = legacyParents.get(message.in_reply_to)
+    if (source && source !== message && source.mailbox_domain === message.mailbox_domain) {
+      message.reply_source_id = source.id
+    }
+  }
 
   return {
     sourceVersion,
@@ -387,11 +439,18 @@ export async function inspectArchive(archivePath) {
     const parsedMessages = []
     for (const message of manifest.messages) {
       const eml = await readFile(files.get(message.original))
+      const contentHash = createHash('sha256').update(eml).digest('hex')
       if (!message.is_outgoing) {
-        const digest = createHash('sha256').update(eml).digest('hex')
+        const digest = message.rfc_message_id == null
+          ? contentHash
+          : createHash('sha256').update(deliveryFingerprintInput(message.envelope_to, contentHash)).digest('hex')
         if (digest !== message.id) throw new Error(`Empreinte SHA-256 incorrecte pour ${message.id}.`)
       }
       const parsed = await PostalMime.parse(eml)
+      if (message.rfc_message_id != null
+        && message.rfc_message_id !== (parsed.messageId?.trim() || `<${contentHash}@courrier.local>`)) {
+        throw new Error(`Message-ID RFC incohérent pour ${message.id}.`)
+      }
       const { attachments, text } = parsed
       if (attachments.length !== message.attachments.length) {
         throw new Error(`Nombre de pièces jointes incohérent pour ${message.id}.`)
@@ -465,11 +524,15 @@ function insertSql(table, columns, rows) {
   }).join('\n')
 }
 
-function buildRestoreSql(manifest, parsedMessages) {
+export function buildRestoreSql(manifest, parsedMessages) {
   const messages = parsedMessages.map(({ message, parsed }) => ({ ...message, text_body: parsed.text || '' }))
   const attachmentRows = manifest.messages.flatMap(message => message.attachments)
   const statements = [
-    insertSql('messages', ['id', 'message_id', 'envelope_from', 'envelope_to', 'sender_name', 'sender_address', 'subject', 'sent_at', 'received_at', 'in_reply_to', 'references_header', 'text_body', 'raw_object_key', 'mailbox_domain', 'folder', 'is_read', 'screener_state', 'is_set_aside', 'is_reply_later', 'trashed_at', 'is_outgoing'], messages),
+    insertSql('messages', ['id', 'message_id', 'rfc_message_id', 'envelope_from', 'envelope_to', 'sender_name', 'sender_address', 'subject', 'sent_at', 'received_at', 'in_reply_to', 'references_header', 'text_body', 'raw_object_key', 'mailbox_domain', 'folder', 'is_read', 'screener_state', 'is_set_aside', 'is_reply_later', 'trashed_at', 'is_outgoing'], messages),
+    // A reply may precede its source in the archive. Add FKs only once
+    // all deliveries exist, regardless of timestamp or ZIP entry ordering.
+    ...messages.filter(message => message.reply_source_id != null).map(message =>
+      `UPDATE messages SET reply_source_id = ${sqlValue(message.reply_source_id)} WHERE id = ${sqlValue(message.id)};`),
     insertSql('workspace_tags', ['id', 'workspace_id', 'name', 'color', 'created_by_user_id', 'created_at', 'updated_at'], manifest.workspaceTags.map(row => ({ ...row, workspace_id: 'legacy-courrier-workspace', created_by_user_id: null }))),
     insertSql('message_tags', ['tag_id', 'message_id', 'assigned_by_user_id', 'assigned_at'], manifest.messageTags.map(row => ({ ...row, assigned_by_user_id: null }))),
     insertSql('attachments', ['id', 'message_id', 'filename', 'mime_type', 'size_bytes', 'object_key', 'content_id', 'disposition'], attachmentRows),

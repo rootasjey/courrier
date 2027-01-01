@@ -1,5 +1,5 @@
 import type { MailStorageBindings } from '../../utils/mail-store'
-import { getThreadGrouping, type ManualThreadMergeMember, type ThreadableMessage } from '../../utils/threading'
+import { getThreadGrouping, threadDeliveryColumns, type ManualThreadMergeMember, type ThreadableMessage } from '../../utils/threading'
 import { getWorkspaceUserFromContext, requireWorkspacePermission, workspaceDomainScope, workspaceMessageScope } from '../../utils/account-auth'
 
 type MailFolder = 'Imbox' | 'The Feed' | 'Paper Trail'
@@ -51,7 +51,7 @@ export default defineEventHandler(async (event) => {
   const selectedIds = [...new Set(targetIds as string[])]
   const [messagesResult, mergesResult] = await Promise.all([
     bindings.DB.prepare(`
-      SELECT messages.id, messages.message_id, messages.mailbox_domain, messages.folder,
+      SELECT messages.id, ${threadDeliveryColumns}, messages.mailbox_domain, messages.folder,
         messages.in_reply_to, messages.references_header, messages.is_read,
         messages.read_state_version, messages.is_set_aside, messages.is_reply_later,
         messages.trashed_at, mailboxes.id AS mailbox_id

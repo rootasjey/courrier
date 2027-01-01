@@ -1,8 +1,11 @@
 import type { MailStorageBindings } from '../utils/mail-store'
-import { getThreadGrouping, type ManualThreadMergeMember } from '../utils/threading'
+import { getThreadGrouping, threadDeliveryColumns, type ManualThreadMergeMember } from '../utils/threading'
 import { getWorkspaceUserFromContext, workspaceDomainScope, workspaceMessageScope } from '../utils/account-auth'
 
 type MessageRow = {
+  rfc_message_id: string | null
+  reply_source_id: string | null
+  thread_mailbox: string
   id: string
   envelope_from: string
   envelope_to: string
@@ -63,9 +66,9 @@ export default defineEventHandler(async (event) => {
     SELECT messages.id, messages.envelope_from, messages.envelope_to,
       messages.sender_name, messages.sender_address, messages.subject,
       messages.sent_at, messages.received_at, substr(messages.text_body, 1, 512) AS preview_source, messages.is_read, messages.trashed_at,
-      messages.raw_object_key, messages.folder, messages.screener_state, messages.message_id,
+      messages.raw_object_key, messages.folder, messages.screener_state, ${threadDeliveryColumns},
       messages.in_reply_to, messages.references_header, messages.mailbox_domain,
-      messages.is_outgoing, messages.is_set_aside, messages.is_reply_later,
+      messages.is_set_aside, messages.is_reply_later,
       CASE WHEN sender_rules.sender_address IS NULL THEN 0 ELSE 1 END AS has_sender_rule,
       sender_rules.folder AS sender_rule_folder,
       CASE WHEN blocked_senders.sender_address IS NULL THEN 0 ELSE 1 END AS is_blocked_sender
