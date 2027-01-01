@@ -17,7 +17,7 @@
           </NTooltip>
         </div>
 
-        <section ref="composerWindow" v-show="mode !== 'minimized'" class="compose-window" :class="`is-${mode}`" role="dialog" :aria-modal="mode === 'full' && !queued ? 'true' : undefined" aria-labelledby="compose-title">
+        <section ref="composerWindow" v-show="mode !== 'minimized'" class="compose-window" :class="`is-${mode}`" role="dialog" :aria-modal="mode === 'full' && !undo.visible.value.length ? 'true' : undefined" aria-labelledby="compose-title">
           <header class="compose-header">
             <h2 id="compose-title" :class="{ 'sr-only': mode === 'full' }">{{ $t('composer.newMessage') }}</h2>
             <div class="compose-window-actions">
@@ -134,7 +134,7 @@
               <p v-else-if="draftStatus === 'sending'" class="compose-status" role="status">{{ $t('composer.sendUncertain') }}</p>
             </div>
 
-            <footer class="compose-footer" :class="{ 'is-queued': queued }">
+            <footer class="compose-footer">
               <div class="compose-footer-status">
                 <span class="compose-save-status" role="status">{{ saving ? $t('composer.saving') : saved ? $t('composer.saved') : hasMeaningfulDraftContent ? $t('composer.draftInProgress') : '' }}</span>
                 <p class="compose-size-meter" :class="{ 'compose-size-over': estimatedEmailBytes > OUTBOUND_MESSAGE_BUDGET_BYTES }" role="status">
@@ -259,7 +259,6 @@ const saving = ref(false)
 const saved = ref(false)
 const uploading = ref(false)
 const sending = ref(false)
-const queued = computed(() => sending.value && undo.visible.value.length > 0)
 const conflict = ref(false)
 const confirmSend = ref(false)
 let reviewed: (ReturnType<typeof confirmation> & { attachmentIds: string[], id: string }) | null = null
@@ -654,11 +653,13 @@ async function sendDraft() {
   confirmSend.value = false
   try {
     const url = `/api/outgoing-drafts/${encodeURIComponent(draftId.value)}/send`
-    const result = undo.enabled.value
-      ? await undo.submit<{ id: string }>(url, confirmed, draftRevision)
-      : await $fetch<{ id: string }>(url, { method: 'POST', body: confirmed })
-    if (!result || draftId.value !== confirmed.id) return
-    emit('sent', result.id)
+    if (undo.enabled.value) {
+      await undo.submit(url, confirmed, { kind: 'message', target: confirmed.id, subject: subject.value })
+    } else {
+      const result = await $fetch<{ id: string }>(url, { method: 'POST', body: confirmed })
+      if (draftId.value === confirmed.id) emit('sent', result.id)
+    }
+    if (draftId.value !== confirmed.id) return
     emit('update:open', false)
     reset()
   } catch (cause) {
@@ -703,10 +704,13 @@ async function confirmDiscardDraft() {
 }
 
 async function closeComposer() {
-  if (sending.value) return
-  if (draftStatus.value !== 'sending' && !await saveDraft()) return
+  if (sending.value || loading.value || uploading.value || discarding.value) return false
+  if (draftStatus.value !== 'sending' && !await saveDraft()) return false
   emit('update:open', false)
+  return true
 }
+
+defineExpose({ closeComposer })
 
 async function openDrafts() {
   if (sending.value || loading.value) return
@@ -868,7 +872,6 @@ html.has-fullscreen-composer { scrollbar-gutter: stable; }
 .compose-status, .compose-error { margin: 0; padding: 6px 0; color: var(--muted); font-size: 12px; }
 .compose-error { color: #aa3d37; }
 .compose-footer { position: relative; display: flex; width: min(76vw, 1240px); flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 auto; padding: 14px 0 max(20px, env(safe-area-inset-bottom)); background: var(--paper); }
-.compose-footer.is-queued { visibility: hidden; }
 .compose-footer-status { display: flex; min-width: 0; flex: 1 1 300px; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; margin-right: auto; }
 .compose-save-status { min-width: 142px; color: var(--quiet); font-size: 11px; }
 .compose-tool-button { min-height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }

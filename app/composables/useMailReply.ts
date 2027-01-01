@@ -6,6 +6,7 @@ import type { SenderOptions } from '#shared/utils/sender-identity'
 
 type ReplyableMessage = {
   id: string
+  subject?: string
 }
 
 type ReplyDraft = {
@@ -212,13 +213,19 @@ export function useMailReply(options: {
     let sent: SentReply | undefined
     try {
       const url = `/api/messages/${encodeURIComponent(messageId)}/send`
-      const result = undo
-        ? await undo.submit<SentReply>(url, confirmed, revision)
-        : await $fetch<SentReply>(url, { method: 'POST', body: confirmed })
-      if (!result || messageId !== options.activeMessage.value?.id) return
-      sent = result
+      if (undo) {
+        await undo.submit(url, confirmed, {
+          kind: 'reply', target: messageId, subject: options.activeMessage.value?.subject || '',
+        })
+      } else {
+        const result = await $fetch<SentReply>(url, { method: 'POST', body: confirmed })
+        if (messageId !== options.activeMessage.value?.id) return
+        sent = result
+      }
+      if (messageId !== draftTargetId.value) return
       sendConfirmOpen.value = false
       composerOpen.value = false
+      if (undo) draftTargetId.value = ''
     } catch (sendError) {
       sendConfirmOpen.value = false
       const data = sendError && typeof sendError === 'object' && 'data' in sendError ? sendError.data : null

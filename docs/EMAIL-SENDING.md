@@ -20,7 +20,8 @@ Lancer `npm run dev:mail-local` et ouvrir l’adresse locale affichée avec le c
 
 1. Ouvrir le fil **Test de réception · Simulation locale** et choisir **Répondre**. Le brouillon « Bien reçu. » existe avant que l’expéditeur soit sélectionné.
 2. Cliquer sur **Utiliser …** dans le champ **De**, puis rouvrir le brouillon. L’adresse et le texte sont conservés.
-3. Cliquer sur **Envoyer**, puis sur **Annuler l’envoi** pendant le décompte de dix secondes. Le brouillon reste modifiable, avec ses destinataires et ses pièces jointes. Le principe est le même pour un nouveau message, une réponse et un transfert.
+3. Cliquer sur **Envoyer**. Dès que le serveur confirme la mise en attente, le compositeur se ferme. Le décompte reste visible pendant la navigation dans les vues de l’espace. **Annuler l’envoi** pendant les dix secondes rouvre le brouillon avec ses destinataires et pièces jointes. Le principe est le même pour un nouveau message, une réponse et un transfert.
+   Si un autre message est en cours de rédaction, l’annulation le laisse à l’écran. **Reprendre le brouillon** sauvegarde d’abord le message en cours avant de rouvrir le précédent. Si la sauvegarde échoue, le compositeur ne se ferme pas. Une mise en attente refusée ne ferme pas non plus le compositeur.
 4. Pour tester la fermeture de l’onglet, cliquer à nouveau sur **Envoyer**. Attendre l’apparition du décompte, puis fermer l’onglet en laissant le serveur de simulation tourner. L’envoi simulé part au plus tôt à l’expiration du délai. Fermer ou recharger la page ne constitue pas une annulation et ne réaffiche pas le bouton.
 5. Pour un nouveau message, utiliser `contact@example.test` : la boîte principale de l’espace est déjà sélectionnée. L’autre espace ne dispose d’aucun expéditeur.
 

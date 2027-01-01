@@ -430,7 +430,16 @@
       :thread-actions="mailThreadActions"
     />
 
-    <OutgoingComposer v-if="canWriteMail && composeOpen" v-model:open="composeOpen" :draft-id="composeDraftId" :initial-draft="composeInitialDraft" :new-message-request="composeFreshRequest" @sent="onOutgoingMessageSent" @show-drafts="goToDrafts" />
+    <OutgoingComposer
+      v-if="canWriteMail && composeOpen"
+      ref="outgoingEditor"
+      v-model:open="composeOpen"
+      :draft-id="composeDraftId"
+      :initial-draft="composeInitialDraft"
+      :new-message-request="composeFreshRequest"
+      @sent="onOutgoingMessageSent"
+      @show-drafts="goToDrafts"
+    />
   </main>
 </template>
 
@@ -1136,8 +1145,37 @@ const {
 const animateActiveThreadMessage = computed(() => isReadingTogether.value || chronologicalMessages.value.length > 1)
 const usesInboxReaderLayout = computed(() => isInboxReader.value || ['Paper Trail', 'Reply Later', 'Set Aside'].includes(activeFolder.value))
 
+const outgoingEditor = ref<{ closeComposer: () => Promise<boolean> } | null>(null)
+const undo = useUndoSend({
+  busy: () => composeOpen.value || replyComposerOpen.value || replySending.value || replyLoading.value,
+  async park() {
+    if (composeOpen.value && !await outgoingEditor.value?.closeComposer()) return false
+    if (replyComposerOpen.value) await minimizeReply()
+    return !composeOpen.value && !replyComposerOpen.value
+  },
+  open(draft) {
+    if (!canWriteMail.value) return false
+    if (draft.kind === 'reply') {
+      if (activeThreadMessage.value?.id !== draft.target || !selectedId.value) return false
+      void openReplyComposerFromAction().then(() => {
+        if (replyComposerOpen.value && replyDraftTargetId.value === draft.target) {
+          document.getElementById('reply-body')?.focus()
+        }
+      })
+    } else {
+      composeInitialDraft.value = null
+      composeDraftId.value = draft.target
+      composeOpen.value = true
+    }
+    return true
+  },
+})
+const pendingReply = computed(() => undo.visible.value.some(item =>
+  item.kind === 'reply' && item.phase === 'pending' && item.target === activeThreadMessage.value?.id,
+))
+
 const mailReply = useMailReply({
-  undo: useUndoSend(),
+  undo,
   activeMessage: activeThreadMessage,
   canWrite: canWriteMail,
   translate: key => $t(key),
@@ -1172,7 +1210,7 @@ const {
 } = mailReply
 
 function openReplyComposer() {
-  if (!canWriteMail.value) return
+  if (!canWriteMail.value || pendingReply.value) return
   return openReplyComposerFromAction()
 }
 
@@ -1186,7 +1224,7 @@ const threadActionDockState = computed(() => ({
         isReadTogether: isReadingTogether.value,
       }
     : null,
-  replyComposerOpen: replyComposerOpen.value,
+  replyComposerOpen: replyComposerOpen.value || pendingReply.value,
   isMarkingThreadUnseen: isMarkingThreadUnseen.value,
   isMovingOpenThread: isMovingOpenThread.value,
   move: {

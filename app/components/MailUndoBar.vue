@@ -1,15 +1,26 @@
 <template>
   <Teleport to="body">
-    <div v-if="visible.length" class="mail-undo-stack">
+    <div v-if="visible.length" class="mail-undo-stack" :class="{ 'is-writing': editing }">
       <div v-for="item in visible" :key="item.id" class="mail-undo">
-        <span class="i-tabler-clock" aria-hidden="true" />
-        <span role="status">
-          {{ item.error ? $t('composer.undoError') : remaining(item.end) > 0 ? $t('composer.pendingSend') : $t('composer.sending') }}
-          <span v-if="remaining(item.end) > 0" aria-hidden="true">{{ remaining(item.end) }} s</span>
+        <span v-if="item.phase === 'pending'" class="i-tabler-clock" aria-hidden="true" />
+        <span class="undo-copy" role="status">
+          <strong v-if="visible.length > 1 || editing">{{ item.subject || $t('drafts.noSubject') }}</strong>
+          <span v-if="item.phase === 'restored'">{{ $t('composer.sendCancelled') }}</span>
+          <span v-else-if="item.phase === 'failed'">{{ $t('composer.sendError') }}</span>
+          <span v-else-if="item.phase === 'uncertain'">{{ $t('composer.checkDelivery') }}</span>
+          <span v-else-if="item.error">{{ $t('composer.undoError') }}</span>
+          <span v-else-if="remaining(item.end) > 0">{{ $t('composer.pendingSend') }} <span aria-hidden="true">{{ remaining(item.end) }} s</span></span>
+          <span v-else>{{ $t('composer.sending') }}</span>
         </span>
-        <button v-if="remaining(item.end) > 0" type="button" :disabled="item.cancelling" @click="cancel(item)">
+        <button v-if="item.phase === 'pending' && remaining(item.end) > 0" type="button" :disabled="item.cancelling" @click="cancel(item)">
           {{ $t('composer.undoSend') }}
         </button>
+        <template v-else-if="item.phase !== 'pending'">
+          <button v-if="item.phase !== 'uncertain'" type="button" :disabled="Boolean(resuming)" @click="resume(item)">
+            {{ $t('composer.resumeDraft') }}
+          </button>
+          <button class="dismiss" type="button" :aria-label="$t('composer.dismissNotice')" @click="dismiss(item)">×</button>
+        </template>
       </div>
     </div>
   </Teleport>
@@ -17,7 +28,7 @@
 
 <script setup lang="ts">
 const { $t } = useI18n()
-const { visible, cancel } = useUndoSend()
+const { visible, editing, resuming, cancel, resume, dismiss } = useUndoSend()
 const now = ref(Date.now())
 const remaining = (end: number) => Math.max(0, Math.ceil((end - now.value) / 1000))
 watch(() => visible.value.length, (count, _, cleanup) => {
@@ -37,9 +48,14 @@ watch(() => visible.value.length, (count, _, cleanup) => {
   gap: 8px;
   width: max-content;
   max-width: calc(100vw - 24px);
+  max-height: 45dvh;
+  overflow: auto;
+  border-radius: 16px;
   z-index: 300;
 }
+.mail-undo-stack.is-writing { bottom: max(100px, calc(env(safe-area-inset-bottom) + 92px)); }
 .mail-undo {
+  min-width: 0;
   display: flex;
   gap: 10px;
   align-items: center;
@@ -52,6 +68,11 @@ watch(() => visible.value.length, (count, _, cleanup) => {
   border-radius: 16px;
   box-shadow: 0 6px 26px #0003;
 }
+.undo-copy { display: grid; min-width: 0; gap: 2px; max-width: min(320px, 45vw); }
+.undo-copy strong { font-size: 12px; opacity: .8; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mail-undo .dismiss { font-size: 20px; line-height: 1; background: transparent; color: inherit; padding: 8px; }
+.mail-undo .i-tabler-clock { flex-shrink: 0; }
+.mail-undo button { max-width: 48vw; }
 .mail-undo button {
   background: var(--paper);
   color: var(--ink);

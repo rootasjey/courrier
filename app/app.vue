@@ -22,6 +22,7 @@ import PageLoadingIndicator from '~/components/PageLoadingIndicator.vue'
 import { mailboxFromPath, mailboxPath, mailboxes, threadIdFromPath, type MailboxKey } from '~/utils/mailbox-routing'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 
+provideUndoSend()
 const route = useRoute()
 const router = useRouter()
 const isPublicAuthRoute = computed(() => route.path === '/login'
