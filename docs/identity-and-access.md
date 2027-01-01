@@ -108,3 +108,25 @@ The five credential-free checks documented earlier in this section were supersed
 Use `npm run deploy:canary` to build, apply migrations to the D1 configured in `wrangler.canary.jsonc`, and deploy that Worker. This command must not be replaced with `npm run deploy`, which targets production. The canary is a separate, persistent Worker rather than a version URL: [Cloudflare version URLs reuse their Worker's configuration and resources](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/), while an isolated deployment needs separate resource bindings. [Cloudflare Previews can isolate D1/R2 with separate resource IDs](https://developers.cloudflare.com/workers/previews/resources/), but remain subject to the relevant [Access policy](https://developers.cloudflare.com/workers/configuration/cloudflare-access/).
 
 The anonymous browser check passed: the login page renders without an Access interstitial, `/api/account/session`, `/api/messages`, and `/api/admin/overview` all return `401`, and forged `Cf-Access-*` identity headers do not grant access. These API results were rechecked on 2026-10-16 with browser credentials omitted; the forged identity headers still received `401`. On 2026-10-17, `bun run account:test-canary-authorization` checked the deployed public canary with no cookies: all 62 routes in the shared protected-API inventory returned `401`, `/admin` redirected to `/login?redirect=/admin`, the session/mail/admin endpoints returned `401`, and forged Access identity headers still returned `401`. The synthetic user `canary.member@example.invalid` is present in D1 as an active `member` with one active mailbox grant and no platform-admin entry; its synthetic mailbox contains no messages, attachments, or drafts. On 2026-10-16, the authenticated Ego check confirmed the member session, one active workspace, an empty `200` response from `/api/messages`, a `403` from `/api/admin/overview`, and a redirect from `/admin` to the inbox. The same day, `account:test-canary-platform-admin` used the public canary Worker without browser cookies or Cloudflare Access: the temporary platform admin had no workspace or mailbox access, could not read mail, and received `403` from admin APIs before MFA; password-confirmed passkey setup options were available. The smoke test removed the account and challenge and verified the original member baseline; it did not complete a real passkey ceremony in a browser. These canary results complement, but do not replace, the production checks above. Keep Cloudflare Access enabled for Worker previews; the isolated canary remains public by design.
+
+### Migration relay boundary
+
+`COURRIER_LEGACY_FORWARD_TO` is a temporary copy destination, not a setting
+inherited by new workspaces. Only an exact, active inbound mailbox belonging
+to the original workspace from migration 0016 is eligible. A new workspace
+starts with no forwarding. Keep domains that must not share the migration
+copy outside the original workspace. The SMTP envelope recipient, not the
+MIME To header, determines eligibility.
+
+This applies to normal delivery, storage errors, automatic retries and
+administrative replay. If D1 cannot establish eligibility, no external copy
+is sent. Storage can still succeed independently. With neither storage nor a
+verified fallback, the handler reports failure rather than acknowledging
+delivery. Recovery of a stored legacy copy still uses its recorded destination.
+
+Before rollout, verify the scope of all existing routes and mailboxes without
+reading mail. Test with synthetic messages and two workspaces. Do not route a
+new domain until recipient-level deduplication and outbound identity selection
+are also verified. Before rolling back to a Worker without this boundary,
+isolate any new routes from that Worker first; do not silently restore a
+global relay while those routes still point to it.

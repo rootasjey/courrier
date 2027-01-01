@@ -1,3 +1,4 @@
+import { legacyMessageScope } from '../../utils/legacy-forward-scope'
 import { getAccountDb, requirePlatformAdmin } from '../../utils/account-auth'
 import { auditPlatformAdminRead } from '../../utils/platform-admin-audit'
 
@@ -19,9 +20,10 @@ export default defineEventHandler(async (event) => {
   let cursorSortAt: string | null = null
   if (cursor) {
     const row = await db.prepare(`
-      SELECT created_at AS sort_at
-      FROM legacy_forward_deliveries
-      WHERE message_id = ?
+      SELECT d.created_at AS sort_at
+      FROM legacy_forward_deliveries d
+      JOIN messages m ON m.id = d.message_id
+      WHERE d.message_id = ? AND ${legacyMessageScope}
     `).bind(cursor).first<{ sort_at: string }>()
     if (!row) throw createError({ statusCode: 400, statusMessage: 'Curseur de reprise introuvable.' })
     cursorSortAt = row.sort_at
@@ -41,6 +43,7 @@ export default defineEventHandler(async (event) => {
         OR datetime(d.claimed_at) < datetime('now', '-10 minutes')
       ))
     )
+      AND ${legacyMessageScope}
       AND (? IS NULL OR d.created_at > ?
         OR (d.created_at = ? AND d.message_id > ?))
     ORDER BY d.created_at ASC, d.message_id ASC

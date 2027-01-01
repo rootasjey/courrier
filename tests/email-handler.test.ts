@@ -22,6 +22,9 @@ function makeBindings(events: unknown[][] = [], blocked = false): MailStorageBin
           bind(...values: unknown[]) {
             return {
               async first() {
+                if (query.includes('FROM mailboxes') && values.includes('courrier-test@verbatims.cc')) {
+                  return { eligible: 1 }
+                }
                 return query.includes('FROM blocked_senders') && blocked ? { blocked: 1 } : null
               },
               async run() {
@@ -135,4 +138,14 @@ test('si stockage réussit mais que le relais échoue, la réception reste acqui
   )
 
   assert.equal(stored, true)
+})
+
+test('un destinataire inconnu ne provoque pas de transfert en cas d’échec de stockage', async () => {
+  const sent: string[] = []
+  const msg = makeMessage(async destination => { sent.push(destination) })
+  await assert.rejects(
+    handleIncomingEmail({ ...msg, to: 'unknown@verbatims.cc' }, makeBindings(), async () => { throw new Error('absent') }),
+    /absent/,
+  )
+  assert.deepEqual(sent, [])
 })

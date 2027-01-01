@@ -1,3 +1,4 @@
+import { legacyMessageScope, canUseLegacyForward } from '../../../../utils/legacy-forward-scope'
 import { assertSameOrigin, getAccountDb, requirePlatformAdmin, type AccountDb } from '../../../../utils/account-auth'
 import { createReplayEmailMessage } from '../../../../utils/replay-email'
 
@@ -83,7 +84,7 @@ export default defineEventHandler(async (event) => {
       m.raw_object_key, m.envelope_to, m.sender_address
     FROM legacy_forward_deliveries d
     JOIN messages m ON m.id = d.message_id
-    WHERE d.message_id = ?
+    WHERE d.message_id = ? AND ${legacyMessageScope}
       AND (
         d.status = 'failed'
         OR (d.status = 'processing' AND (
@@ -105,6 +106,10 @@ export default defineEventHandler(async (event) => {
     SET status = 'processing', attempt_count = attempt_count + 1,
       claimed_at = ?, claim_token = ?, last_error = NULL, delivery_method = 'email_replay'
     WHERE message_id = ? AND lower(destination) = lower(?)
+      AND EXISTS (
+        SELECT 1 FROM messages m
+        WHERE m.id = legacy_forward_deliveries.message_id AND ${legacyMessageScope}
+      )
       AND ((? IS NULL AND claimed_at IS NULL) OR claimed_at = ?)
       AND (
         status = 'failed'
@@ -163,6 +168,9 @@ export default defineEventHandler(async (event) => {
       REPLAY_FROM,
       delivery.destination,
     )
+    if (!bindings.DB || !await canUseLegacyForward(bindings.DB, delivery.envelope_to)) {
+      throw new Error('Cette boîte ne peut plus utiliser le transfert historique.')
+    }
     await bindings.EMAIL.send(replayMessage)
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)

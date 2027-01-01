@@ -177,7 +177,24 @@ class TestD1 {
 
   constructor() {
     this.sqlite.exec(`
+      CREATE TABLE workspaces (id TEXT PRIMARY KEY, status TEXT);
+      CREATE TABLE workspace_domains (id TEXT PRIMARY KEY, workspace_id TEXT, domain TEXT, verification_status TEXT);
+      CREATE TABLE mailboxes (
+        id TEXT PRIMARY KEY, workspace_id TEXT, domain_id TEXT, address TEXT, status TEXT,
+        archived_at TEXT, deletion_started_at TEXT
+      );
+      INSERT INTO workspaces VALUES ('legacy-courrier-workspace', 'active'), ('second', 'active');
+      INSERT INTO workspace_domains VALUES
+        ('dom1', 'legacy-courrier-workspace', 'verbatims.cc', 'verified'),
+        ('dom2', 'legacy-courrier-workspace', 'zimablue.cc', 'verified'),
+        ('dom3', 'second', 'second.example', 'verified');
+      INSERT INTO mailboxes VALUES
+        ('a', 'legacy-courrier-workspace', 'dom1', 'courrier-test@verbatims.cc', 'active', NULL, NULL),
+        ('b', 'legacy-courrier-workspace', 'dom1', 'other@verbatims.cc', 'active', NULL, NULL),
+        ('c', 'legacy-courrier-workspace', 'dom2', 'alerts@zimablue.cc', 'active', NULL, NULL),
+        ('d', 'second', 'dom3', 'hello@second.example', 'active', NULL, NULL);
       CREATE TABLE messages (
+        is_outgoing INTEGER NOT NULL DEFAULT 0,
         id TEXT PRIMARY KEY,
         raw_object_key TEXT NOT NULL,
         envelope_to TEXT NOT NULL,
@@ -541,6 +558,29 @@ test('une erreur transitoire de lecture R2 est auditée et libère la reprise', 
       'platform_admin.legacy_forward_replay_failed',
       'platform_admin.legacy_forward_replay_requested',
     ])
+  } finally {
+    db.close()
+  }
+})
+
+test('aucune reprise historique pour un autre espace, une boîte inconnue ou une boîte archivée', async () => {
+  const db = new TestD1()
+  const { env, sent } = bindings(db)
+  const records = [
+    db.addDelivery({ envelopeTo: 'hello@second.example', mailboxDomain: 'second.example' }),
+    db.addDelivery({ id: 'b'.repeat(64), envelopeTo: 'absent@verbatims.cc' }),
+    db.addDelivery({ id: 'c'.repeat(64), envelopeTo: 'other@verbatims.cc' }),
+  ]
+  db.sqlite.exec("UPDATE mailboxes SET archived_at = '2026-01-01' WHERE id = 'b'")
+
+  try {
+    const listed = await listDeliveriesHandler({ context: { cloudflare: { env }, platformAdmin: ADMIN } } as never)
+    assert.equal(listed.deliveries.length, 0)
+    for (const id of records) {
+      await assert.rejects(replayDeliveryHandler(eventFor(db, env, id) as never), { statusCode: 409 })
+      assert.equal(db.row(id).attempt_count, 1)
+    }
+    assert.equal(sent.length, 0)
   } finally {
     db.close()
   }
