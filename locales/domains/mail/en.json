@@ -416,6 +416,7 @@
   "composer": {
     "from": "From",
     "chooseSender": "Choose a sender address",
+    "useSender": "Use {address}",
     "noSender": "No sender address is available yet.",
     "newMessage": "New message",
     "draftInProgress": "Changes waiting to be saved",

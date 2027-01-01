@@ -231,6 +231,39 @@ function replyEditor(t: TestContext, event: ReturnType<typeof fixture>['event'])
   })
 }
 
+test('a senderless reply survives provisioning, explicit selection and a fresh editor', async (t) => {
+  const { event, sqlite, sent } = fixture(t)
+  sqlite.exec("DELETE FROM mailbox_senders WHERE mailbox_id IN ('a', 'b')")
+  const initial = await replyDraft(event('source', { textBody: 'Bien reçu.', senderId: null }))
+  const choices = () => list(event('', null, { replyTo: 'source' }))
+  assert.deepEqual((await choices()).senders, [])
+
+  sqlite.exec("INSERT INTO mailbox_senders SELECT id,workspace_id,address,'correspondence' FROM mailboxes WHERE id='b'")
+  const ui = replyEditor(t, event)
+  await ui.openComposer()
+  assert.equal(ui.body.value, 'Bien reçu.')
+  assert.deepEqual(ui.senders.value, [{ id: 'b', address: second }])
+  assert.equal(ui.senderId.value, '')
+  await ui.requestSend()
+  assert.equal(ui.sendConfirmOpen.value, false)
+  assert.equal((await getReply(event('source'))).revision, initial.revision)
+
+  ui.senderId.value = 'b'
+  assert.equal(ui.saving.value, true)
+  await ui.minimize()
+  const reopened = replyEditor(t, event)
+  await reopened.openComposer()
+  assert.equal(reopened.sender.value?.address, second)
+  assert.equal(reopened.body.value, 'Bien reçu.')
+  await reopened.requestSend()
+  assert.equal(reopened.sendConfirmOpen.value, true)
+  assert.equal(sent.length, 0)
+  await reopened.send()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].from.email, second)
+  assert.equal(sent[0].text, 'Bien reçu.')
+})
+
 test('two editors cannot confirm a concurrent save as their own reply', async (t) => {
   const { event, sent } = fixture(t)
   const left = replyEditor(t, event)

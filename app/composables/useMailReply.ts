@@ -52,7 +52,7 @@ export function useMailReply(options: {
     saveTimer = undefined
   }
 
-  watch([body, senderId], () => {
+  watch([body, senderId], ([, selected], [, previous]) => {
     if (!options.canWrite.value || !composerOpen.value || loading.value || draftStatus.value === 'sending') return
     editNumber++
     review = null
@@ -60,6 +60,11 @@ export function useMailReply(options: {
     stopTimer()
     saved.value = false
     if (conflict.value) return
+    // An explicit choice on a saved draft is not typing: persist it immediately.
+    if (selected !== previous && selected && revision.value) {
+      void saveDraft()
+      return
+    }
     saveTimer = setTimeout(() => { void saveDraft() }, 650)
   }, { flush: 'sync' })
 

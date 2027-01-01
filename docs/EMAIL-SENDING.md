@@ -14,6 +14,18 @@ La migration 0045 ajoute une révision aux deux types de brouillons. Un ancien b
 
 La confirmation d’un nouveau message inclut les identifiants des fichiers affichés. L’envoi vérifie la révision, l’identité et l’ensemble exact des pièces jointes dans la requête qui verrouille le brouillon. Une modification dans un autre onglet exige une nouvelle lecture et une nouvelle confirmation. Les clients ouverts avant la mise à jour doivent être rechargés.
 
+### Simuler un envoi avec Cloudflare sur son poste
+
+Lancer `npm run dev:mail-local` et ouvrir l’adresse locale affichée avec le compte de démonstration indiqué dans le terminal. Pour personnaliser l’expéditeur : `COURRIER_LOCAL_FROM=prenom@atelier.test npm run dev:mail-local`. Ne pas saisir de données réelles : le simulateur peut journaliser le contenu des messages.
+
+1. Ouvrir le fil **Test de réception · Simulation locale** et choisir **Répondre**. Le brouillon « Bien reçu. » existe avant que l’expéditeur soit sélectionné.
+2. Cliquer sur **Utiliser …** dans le champ **De**, puis rouvrir le brouillon. L’adresse et le texte sont conservés. Une confirmation distincte reste nécessaire avant l’envoi.
+3. Créer un nouveau message pour `contact@example.test` : la boîte principale de l’espace est déjà sélectionnée. L’autre espace ne dispose d’aucun expéditeur.
+
+Le script génère sa propre configuration Wrangler dans un répertoire temporaire, avec D1 et R2 locaux. Seul le binding `CORRESPONDENCE` est présent : il utilise [la simulation locale de Cloudflare](https://developers.cloudflare.com/email-service/observability/local-development/sending/) avec `--local`, `remote: false`, un expéditeur et un destinataire fictif autorisé. Aucun envoi réseau, changement DNS ou accès aux boîtes réelles n’est nécessaire. Ctrl+C efface les données de la simulation.
+
+`npm run test:mail-local` lance une instance jetable et contrôle les deux envois dans l’explorateur local de Wrangler, les références du fil, la pièce jointe, les droits et l’absence de doublon. Ces tests ne démontrent ni la livraison en production ni l’autorisation d’un usage particulier.
+
 ### Configuration et limites
 
 Appliquer les deux migrations avant le Worker, sans modification de brouillon en cours. La migration 0044 conserve l’identité du pilote uniquement si la boîte exacte de l’espace historique est active et son domaine vérifié. Les anciennes réponses et les réponses restaurées sans identité nécessitent une sélection explicite. Les paramètres d’envoi ne sont pas inclus dans les archives de courrier.
