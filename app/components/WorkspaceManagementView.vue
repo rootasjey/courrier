@@ -70,6 +70,7 @@
           </div>
         </section>
 
+        <WorkspacePrimarySender />
         <WorkspaceMailboxAccessSection v-if="state.workspace.role === 'owner' || state.workspace.role === 'admin'" :is-owner="state.workspace.role === 'owner'" />
 
         <section class="workspace-section" aria-labelledby="workspace-invitations-title">

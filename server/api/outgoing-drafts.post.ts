@@ -1,17 +1,15 @@
 import type { MailStorageBindings } from '../utils/mail-store'
-import { getWorkspaceUserFromContext, requireMailboxAddressAccess } from '../utils/account-auth'
+import { getWorkspaceUserFromContext } from '../utils/account-auth'
 import { renderOutgoingDraft, validateOutgoingDraftContent, type TiptapNode } from '../utils/outgoing-draft-content'
-
-const fromAddress = 'courrier-test@verbatims.cc'
+import { requireSender } from '../utils/sender-identities'
 
 export default defineEventHandler(async (event) => {
   const user = getWorkspaceUserFromContext(event)
   const bindings = event.context.cloudflare?.env as MailStorageBindings | undefined
   if (!bindings?.DB) throw createError({ statusCode: 503, statusMessage: 'Le stockage des brouillons est indisponible.' })
 
-  const mailboxId = await requireMailboxAddressAccess(bindings.DB, user.id, user.activeWorkspaceId, fromAddress)
-
-  const body = await readBody<{ to?: unknown, cc?: unknown, bcc?: unknown, subject?: unknown, content?: unknown }>(event)
+  const body = await readBody<{ senderId?: unknown, to?: unknown, cc?: unknown, bcc?: unknown, subject?: unknown, content?: unknown }>(event)
+  const { id: mailboxId } = await requireSender(bindings, user, body?.senderId)
   const to = body?.to === undefined ? '' : body.to
   const cc = body?.cc === undefined ? '' : body.cc
   const bcc = body?.bcc === undefined ? '' : body.bcc
@@ -34,10 +32,11 @@ export default defineEventHandler(async (event) => {
 
   const now = new Date().toISOString()
   const id = crypto.randomUUID()
+  const revision = crypto.randomUUID()
   const rendered = renderOutgoingDraft(content as TiptapNode, id, [])
   await bindings.DB.prepare(`
-    INSERT INTO outgoing_drafts (id, workspace_id, mailbox_id, to_address, cc_address, bcc_address, subject, content_json, html_body, text_body, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).bind(id, user.activeWorkspaceId, mailboxId, to.trim(), cc.trim(), bcc.trim(), subject.trim(), contentJson, rendered.html, rendered.text, now, now).run()
-  return { id, to: to.trim(), cc: cc.trim(), bcc: bcc.trim(), subject: subject.trim(), content, status: 'draft', updatedAt: now, attachments: [] }
+    INSERT INTO outgoing_drafts (id, revision, workspace_id, mailbox_id, sender_mailbox_id, to_address, cc_address, bcc_address, subject, content_json, html_body, text_body, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(id, revision, user.activeWorkspaceId, mailboxId, mailboxId, to.trim(), cc.trim(), bcc.trim(), subject.trim(), contentJson, rendered.html, rendered.text, now, now).run()
+  return { id, revision, senderId: mailboxId, to: to.trim(), cc: cc.trim(), bcc: bcc.trim(), subject: subject.trim(), content, status: 'draft', updatedAt: now, attachments: [] }
 })

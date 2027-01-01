@@ -1,0 +1,108 @@
+import type { SenderIdentity, SenderOptions } from '../../shared/utils/sender-identity'
+import type { AccountUser } from './account-auth'
+import type { MailStorageBindings } from './mail-store'
+
+type SenderRow = SenderIdentity & {
+  domain: string
+  transport: 'pilot' | 'correspondence'
+  is_primary: number
+}
+
+// A separate service binding is required for person-to-person correspondence.
+// EMAIL remains restricted to technical mail and the original pilot identity.
+function transportFor(env: MailStorageBindings, workspaceId: string, row: SenderRow) {
+  if (row.transport === 'pilot' && workspaceId === 'legacy-courrier-workspace'
+    && row.address === 'courrier-test@verbatims.cc') return env.EMAIL
+  if (row.transport === 'correspondence' && row.address !== 'courrier-test@verbatims.cc') {
+    return env.CORRESPONDENCE
+  }
+}
+
+export const eligibleSenderScope = `
+  FROM mailbox_senders ms
+  JOIN mailboxes mb ON mb.id = ms.mailbox_id AND mb.workspace_id = ms.workspace_id
+    AND lower(ms.address) = lower(mb.address)
+  JOIN workspace_domains wd ON wd.id = mb.domain_id AND wd.workspace_id = ms.workspace_id
+    AND wd.verification_status = 'verified'
+  JOIN workspaces w ON w.id = ms.workspace_id AND w.status = 'active'
+  JOIN mailbox_access_grants g ON g.mailbox_id = mb.id AND g.workspace_id = ms.workspace_id
+    AND g.status = 'active'
+  JOIN workspace_memberships wm ON wm.workspace_id = ms.workspace_id AND wm.user_id = g.user_id
+    AND wm.status = 'active'
+  JOIN users u ON u.id = g.user_id AND u.status = 'active'
+  JOIN role_permissions rp ON rp.role = wm.role AND rp.permission = 'mail.send'
+  WHERE ms.workspace_id = ? AND g.user_id = ? AND mb.status = 'active'
+    AND mb.archived_at IS NULL AND mb.deletion_started_at IS NULL
+`
+
+export async function allowedSenders(env: MailStorageBindings, user: AccountUser) {
+  const { results } = await env.DB.prepare(`
+    SELECT mb.id, lower(mb.address) AS address, lower(wd.domain) AS domain, ms.transport,
+      EXISTS (SELECT 1 FROM workspace_primary_senders p
+        WHERE p.workspace_id = ms.workspace_id AND p.mailbox_id = ms.mailbox_id) AS is_primary
+    ${eligibleSenderScope}
+    ORDER BY is_primary DESC, mb.address COLLATE NOCASE
+  `).bind(user.activeWorkspaceId, user.id).all<SenderRow>()
+
+  return results.filter(row => /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z0-9-]+$/.test(row.address)
+    && row.address.split('@')[1] === row.domain
+    && typeof transportFor(env, user.activeWorkspaceId, row)?.send === 'function')
+}
+
+export function senderOptions(rows: SenderRow[], reply?: { address: string, domain: string }): SenderOptions {
+  // Thread identities are local to a domain. Never substitute the primary
+  // address when the original mailbox cannot send, even for a hidden copy.
+  const available = reply ? rows.filter(row => row.domain === reply.domain.toLowerCase()) : rows
+  const primaryId = available.find(row => row.is_primary)?.id ?? null
+  return {
+    senders: available.map(({ id, address }) => ({ id, address })),
+    primaryId,
+    suggestedId: reply
+      ? available.find(row => row.address === reply.address.trim().toLowerCase())?.id ?? null
+      : primaryId,
+  }
+}
+
+export async function requireSender(
+  env: MailStorageBindings,
+  user: AccountUser,
+  senderId: unknown,
+  domain?: string,
+) {
+  const rows = await allowedSenders(env, user)
+  const sender = senderId === undefined && domain === undefined
+    ? rows.find(row => row.is_primary)
+    : rows.find(row => row.id === senderId)
+  if (!sender || (domain !== undefined && sender.domain !== domain.toLowerCase())) {
+    throw createError({ statusCode: 403, statusMessage: 'Cette adresse d’envoi est indisponible pour cet espace.' })
+  }
+  return { ...sender, provider: transportFor(env, user.activeWorkspaceId, sender)! }
+}
+
+export function assertProviderReceipt(result: { messageId: string }) {
+  // Never save a malformed provider reference into a raw message or allow
+  // an automatic retry if the transport may already have accepted the send.
+  if (!result || typeof result.messageId !== 'string' || /[\r\n]/.test(result.messageId)
+    || !/^<[^<>\s]+@[^<>\s]+>$/.test(result.messageId)) {
+    throw new Error('Invalid mail provider receipt')
+  }
+}
+
+export type SenderConfirmation = {
+  senderId?: unknown
+  senderAddress?: unknown
+  revision?: unknown
+  attachmentIds?: unknown
+}
+
+export async function confirmedSender(env: MailStorageBindings, user: AccountUser, body: SenderConfirmation | undefined, domain?: string) {
+  if (!body || typeof body.senderId !== 'string' || typeof body.senderAddress !== 'string'
+    || typeof body.revision !== 'string' || !body.revision) {
+    throw createError({ statusCode: 409, statusMessage: 'Vérifie le brouillon et confirme son expéditeur.' })
+  }
+  const sender = await requireSender(env, user, body.senderId, domain)
+  if (sender.address !== body.senderAddress) {
+    throw createError({ statusCode: 409, statusMessage: 'L’adresse d’envoi a changé. Recharge le brouillon.' })
+  }
+  return { ...sender, revision: body.revision }
+}

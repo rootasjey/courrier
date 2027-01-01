@@ -394,15 +394,27 @@
       />
 
       <form v-if="canWriteMail && replyComposerOpen" class="reply-composer" @submit.prevent="requestReplySend">
+        <MailSenderPicker
+          v-if="!replyLoading"
+          v-model="replySenderId"
+          :senders="replySenders"
+          :disabled="replySending || replySendConfirmOpen || replyDraftStatus === 'sending'"
+        />
         <div class="reply-composer-to"><span>{{ $t('mail.recipient') }}</span><strong>{{ replyRecipient }}</strong></div>
         <label class="sr-only" for="reply-body">{{ $t('mail.yourReply') }}</label>
-        <textarea id="reply-body" v-model="replyBody" autofocus :placeholder="$t('mail.replyPlaceholder')" :disabled="replyLoading || replySending || replyDraftStatus === 'sending'" />
+        <textarea id="reply-body" v-model="replyBody" autofocus :placeholder="$t('mail.replyPlaceholder')" :disabled="!replyDraftTargetId || replyLoading || replySending || replyDraftStatus === 'sending'" />
+        <MailDraftConflict
+          v-if="replyConflict"
+          :busy="replyLoading || replySaving || replySending"
+          @reload="mailReply.reloadDraft"
+          @close="mailReply.closeLocal"
+        />
         <p v-if="replyError" class="reply-error" role="alert">{{ replyError }}</p>
         <div class="reply-composer-footer">
           <span class="reply-save-status" role="status">{{ replyLoading ? $t('mail.replyLoading') : replyDraftStatus === 'sending' ? $t('mail.replyAlreadySending') : replySaving ? $t('mail.saving') : replySaved ? $t('mail.replySaved') : $t('mail.replyNotSaved') }}</span>
-          <button type="button" class="reply-secondary" :disabled="replySending" @click="replyComposerOpen = false">{{ $t('mail.reduce') }}</button>
-          <button type="submit" class="reply-send" :disabled="replySending || replySaving || replyDraftStatus === 'sending' || !replyBody.trim()">
-            {{ replySending ? $t('mail.sending') : $t('palette.send') }}
+          <button type="button" class="reply-secondary" :disabled="replySending" @click="minimizeReply">{{ $t('mail.reduce') }}</button>
+          <button type="submit" class="reply-send" :disabled="replyConflict || !replySenderId || replyLoading || replySending || replySaving || replyDraftStatus === 'sending' || !replyBody.trim()">
+            {{ replySending ? $t('mail.sending') : $t('composer.send') }}
           </button>
         </div>
       </form>
@@ -1138,6 +1150,9 @@ const mailReply = useMailReply({
   },
 })
 const {
+  conflict: replyConflict,
+  senderId: replySenderId,
+  senders: replySenders,
   composerOpen: replyComposerOpen,
   sendConfirmOpen: replySendConfirmOpen,
   body: replyBody,
@@ -1149,6 +1164,7 @@ const {
   sending: replySending,
   saved: replySaved,
   openComposer: openReplyComposerFromAction,
+  minimize: minimizeReply,
   saveDraft: saveReplyDraft,
   requestSend: requestReplySend,
   send: sendReply,
@@ -1272,6 +1288,7 @@ watch(isShowingFullThread, (showFullThread) => {
 watch(activeThreadMessageId, async (messageId) => {
   if (replyComposerOpen.value && replyDraftTargetId.value && replyDraftTargetId.value !== messageId) {
     replyComposerOpen.value = false
+    replySendConfirmOpen.value = false
     void saveReplyDraft()
   }
   await nextTick()
@@ -1549,7 +1566,7 @@ function handleThreadReaderShortcut(event: KeyboardEvent) {
   }
   if (event.key === 'Escape') {
     event.preventDefault()
-    if (replyComposerOpen.value) replyComposerOpen.value = false
+    if (replyComposerOpen.value) void minimizeReply()
     else closeMessage()
     return true
   }

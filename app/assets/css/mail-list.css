@@ -410,7 +410,7 @@
 .reply-composer-footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
 .reply-save-status { margin-right: auto; color: var(--quiet); font-size: 12px; }
 .reply-secondary, .reply-send { min-height: 38px; padding: 0 15px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
-.reply-send { border-color: var(--accent); background: var(--accent); color: white; font-weight: 650; }
+.reply-send { border-color: var(--accent); background: var(--accent); color: var(--accent-ink, white); font-weight: 650; }
 .reply-secondary:disabled, .reply-send:disabled { opacity: .55; cursor: not-allowed; }
 .reply-error { margin: 0; color: #b42318; font-size: 12px; }
 .reply-icon { color: var(--accent); font-size: 19px; }

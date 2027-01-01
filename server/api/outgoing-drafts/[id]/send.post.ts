@@ -1,10 +1,9 @@
 import type { MailStorageBindings } from '../../../utils/mail-store'
 import { normalizeDraftRecipients, type OutgoingDraftAttachment } from '../../../utils/outgoing-draft-content'
 import { estimateOutgoingEmailBytes, OUTBOUND_MESSAGE_BUDGET_BYTES } from '../../../../shared/utils/outgoing-email-size'
-import { getWorkspaceUserFromContext, requireMailboxAddressAccess, workspaceOutgoingDraftScope } from '../../../utils/account-auth'
+import { getWorkspaceUserFromContext, workspaceOutgoingDraftScope } from '../../../utils/account-auth'
 import { extractAttachmentText, isTextExtractableAttachment } from '../../../utils/attachment-text'
-
-const fromAddress = 'courrier-test@verbatims.cc'
+import { assertProviderReceipt, confirmedSender, type SenderConfirmation } from '../../../utils/sender-identities'
 
 type DraftRow = {
   id: string
@@ -45,7 +44,7 @@ function attachmentPart(attachment: UploadedAttachment) {
   return `Content-Type: ${attachment.mime_type}; name*=UTF-8''${filename}\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: ${disposition}; filename*=UTF-8''${filename}\r\n${contentId}\r\n${encodeBase64(attachment.bytes).match(/.{1,76}/g)?.join('\r\n') || ''}`
 }
 
-function buildStoredMime(draft: DraftRow, recipients: string[], cc: string[], messageId: string, sentAt: string, files: UploadedAttachment[]) {
+function buildStoredMime(fromAddress: string, draft: DraftRow, recipients: string[], cc: string[], messageId: string, sentAt: string, files: UploadedAttachment[]) {
   const alternativeBoundary = `courrier-alt-${crypto.randomUUID()}`
   const relatedBoundary = `courrier-rel-${crypto.randomUUID()}`
   const mixedBoundary = `courrier-mix-${crypto.randomUUID()}`
@@ -96,31 +95,25 @@ function buildStoredMime(draft: DraftRow, recipients: string[], cc: string[], me
 export default defineEventHandler(async (event) => {
   const user = getWorkspaceUserFromContext(event)
   const bindings = event.context.cloudflare?.env as MailStorageBindings | undefined
-  if (!bindings?.DB || !bindings.MAIL_STORE || !bindings.EMAIL) {
+  if (!bindings?.DB || !bindings.MAIL_STORE) {
     throw createError({ statusCode: 503, statusMessage: 'L’envoi de nouveaux messages n’est pas configuré.' })
   }
   const id = getRouterParam(event, 'id')
   if (!id) throw createError({ statusCode: 400, statusMessage: 'Brouillon manquant.' })
 
-  const senderMailboxId = await requireMailboxAddressAccess(bindings.DB, user.id, user.activeWorkspaceId, fromAddress)
-
-  const sendingDomain = await bindings.DB.prepare(`
-    SELECT 1 AS allowed FROM workspace_domains
-    WHERE workspace_id = ? AND domain = 'verbatims.cc'
-      AND verification_status IN ('verified', 'legacy_unverified')
-    LIMIT 1
-  `).bind(user.activeWorkspaceId).first<{ allowed: number }>()
-  if (!sendingDomain) throw createError({ statusCode: 403, statusMessage: 'Cet espace ne possède pas encore de domaine autorisé pour l’envoi.' })
+  const selection = await readBody<SenderConfirmation>(event)
+  const sender = await confirmedSender(bindings, user, selection)
+  const { address: fromAddress, id: senderMailboxId } = sender
 
   const resetDraft = (updatedAt = new Date().toISOString()) => bindings.DB!.prepare(`
     UPDATE outgoing_drafts SET status = 'draft', updated_at = ?
-    WHERE id = ? AND mailbox_id = ? AND status = 'sending'
+    WHERE id = ? AND sender_mailbox_id = ? AND status = 'sending'
       AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
   `).bind(updatedAt, id, senderMailboxId, user.activeWorkspaceId)
 
   let draft = await bindings.DB.prepare(`
     SELECT id, to_address, cc_address, bcc_address, subject, html_body, text_body, status
-    FROM outgoing_drafts WHERE id = ? AND mailbox_id = ?
+    FROM outgoing_drafts WHERE id = ? AND sender_mailbox_id = ?
       AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
   `).bind(id, senderMailboxId, user.activeWorkspaceId).first<DraftRow>()
   if (!draft) throw createError({ statusCode: 404, statusMessage: 'Brouillon introuvable.' })
@@ -137,7 +130,7 @@ export default defineEventHandler(async (event) => {
       SELECT 1 AS present FROM outgoing_draft_attachments WHERE draft_id = ?
         AND EXISTS (
           SELECT 1 FROM outgoing_drafts AS accessible_draft
-          WHERE accessible_draft.id = ? AND accessible_draft.mailbox_id = ?
+          WHERE accessible_draft.id = ? AND accessible_draft.sender_mailbox_id = ?
             AND ${workspaceOutgoingDraftScope('accessible_draft', user.id)}
         )
       LIMIT 1
@@ -145,16 +138,28 @@ export default defineEventHandler(async (event) => {
     if (!hasAttachments) throw createError({ statusCode: 400, statusMessage: 'Écris un message ou ajoute une pièce jointe avant de l’envoyer.' })
   }
 
+  // Compare the exact set shown in the confirmation, not a second snapshot
+  // fetched after the user clicked. Upload and removal both require 'draft'.
+  const ids = selection?.attachmentIds
+  if (!Array.isArray(ids) || ids.length > 32 || new Set(ids).size !== ids.length
+    || ids.some(value => typeof value !== 'string' || !value || value.length > 256)) {
+    throw createError({ statusCode: 409, statusMessage: 'Vérifie les pièces jointes avant de confirmer.' })
+  }
   const claim = await bindings.DB.prepare(`
     UPDATE outgoing_drafts SET status = 'sending', updated_at = ?
-    WHERE id = ? AND mailbox_id = ? AND status = 'draft'
+    WHERE id = ? AND sender_mailbox_id = ? AND status = 'draft' AND coalesce(revision, id) = ?
+      AND (SELECT COUNT(*) FROM outgoing_draft_attachments WHERE draft_id = outgoing_drafts.id) = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM outgoing_draft_attachments a WHERE a.draft_id = outgoing_drafts.id
+          AND a.id NOT IN (SELECT value FROM json_each(?))
+      )
       AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
-  `).bind(new Date().toISOString(), id, senderMailboxId, user.activeWorkspaceId).run()
-  if (!claim.meta.changes) throw createError({ statusCode: 409, statusMessage: 'Ce brouillon est déjà en cours d’envoi.' })
+  `).bind(new Date().toISOString(), id, senderMailboxId, sender.revision, ids.length, JSON.stringify(ids), user.activeWorkspaceId).run()
+  if (!claim.meta.changes) throw createError({ statusCode: 409, statusMessage: 'Le brouillon ou ses pièces jointes ont changé. Recharge-le avant de confirmer.' })
 
   draft = await bindings.DB.prepare(`
     SELECT id, to_address, cc_address, bcc_address, subject, html_body, text_body, status FROM outgoing_drafts
-    WHERE id = ? AND mailbox_id = ? AND status = 'sending'
+    WHERE id = ? AND sender_mailbox_id = ? AND status = 'sending'
       AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
   `).bind(id, senderMailboxId, user.activeWorkspaceId).first<DraftRow>()
   if (!draft) throw createError({ statusCode: 409, statusMessage: 'Le brouillon a changé pendant la préparation de l’envoi.' })
@@ -164,7 +169,7 @@ export default defineEventHandler(async (event) => {
     FROM outgoing_draft_attachments WHERE draft_id = ?
       AND EXISTS (
         SELECT 1 FROM outgoing_drafts AS accessible_draft
-        WHERE accessible_draft.id = ? AND accessible_draft.mailbox_id = ?
+        WHERE accessible_draft.id = ? AND accessible_draft.sender_mailbox_id = ?
           AND ${workspaceOutgoingDraftScope('accessible_draft', user.id)}
       )
     ORDER BY created_at
@@ -230,9 +235,22 @@ export default defineEventHandler(async (event) => {
       ? await extractAttachmentText({ filename: file.filename, mimeType: file.mime_type, bytes: file.bytes })
       : { text: '', status: 'skipped' as const })
   }
+  // The draft's storage mailbox and sending mailbox can differ. Check both
+  // again after the potentially slow R2 reads and text extraction.
+  const accessible = await bindings.DB.prepare(`
+    SELECT 1 AS allowed FROM outgoing_drafts WHERE id = ?
+      AND sender_mailbox_id = ? AND status = 'sending'
+      AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
+  `).bind(id, senderMailboxId, user.activeWorkspaceId).first()
+  if (!accessible) throw createError({ statusCode: 403, statusMessage: 'Ce brouillon n’est plus disponible.' })
+
+  const current = await confirmedSender(bindings, user, selection).catch(async (error) => {
+    await resetDraft().run()
+    throw error
+  })
   let result: Awaited<ReturnType<SendEmail['send']>>
   try {
-    result = await bindings.EMAIL.send({
+    result = await current.provider.send({
       from: { email: fromAddress, name: 'Courrier' },
       to: claimRecipients,
       ...(claimCcRecipients.length ? { cc: claimCcRecipients } : {}),
@@ -248,14 +266,17 @@ export default defineEventHandler(async (event) => {
         content: encodeBase64(file.bytes),
       })),
     })
+    assertProviderReceipt(result)
   } catch (error) {
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : ''
-    if (code && !['E_INTERNAL_SERVER_ERROR', 'E_RATE_LIMIT_EXCEEDED', 'E_DELIVERY_FAILED'].includes(code)) {
+    const refused = current.transport === 'pilot' && code
+      && !['E_INTERNAL_SERVER_ERROR', 'E_RATE_LIMIT_EXCEEDED', 'E_DELIVERY_FAILED'].includes(code)
+    if (refused) {
       await resetDraft().run()
     }
     throw createError({
       statusCode: code ? 502 : 503,
-      statusMessage: code ? `Cloudflare n’a pas accepté l’envoi (${code}). Le brouillon est conservé.` : 'L’état de l’envoi est incertain. Vérifie d’abord la boîte destinataire avant tout nouvel essai.',
+      statusMessage: refused ? `Le service d’envoi a refusé le message (${code}). Le brouillon est conservé.` : 'L’état de l’envoi est incertain. Vérifie d’abord la boîte destinataire avant tout nouvel essai.',
     })
   }
 
@@ -263,7 +284,7 @@ export default defineEventHandler(async (event) => {
   const messageRowId = crypto.randomUUID()
   const messageId = result.messageId
   const rawObjectKey = `messages/${messageRowId}/sent-copy.eml`
-  const raw = buildStoredMime(draft, claimRecipients, claimCcRecipients, messageId, sentAt, uploaded)
+  const raw = buildStoredMime(fromAddress, draft, claimRecipients, claimCcRecipients, messageId, sentAt, uploaded)
   const displayHtml = uploaded.reduce((html, file, index) => file.disposition === 'inline'
     ? html.replaceAll(`cid:${file.content_id}`, `/api/attachments/${messageRowId}-${index}?inline=1`)
     : html, draft.html_body)
@@ -288,8 +309,8 @@ export default defineEventHandler(async (event) => {
           id, message_id, envelope_from, envelope_to, sender_name, sender_address,
           subject, sent_at, received_at, text_body, raw_object_key, mailbox_domain,
           folder, screener_state, is_read, trashed_at, is_outgoing, html_body
-        ) VALUES (?, ?, ?, ?, 'Courrier', ?, ?, ?, ?, ?, ?, 'verbatims.cc', 'Imbox', 'cleared', 1, NULL, 1, ?)
-      `).bind(messageRowId, messageId, fromAddress, envelopeRecipients.join(', '), fromAddress, draft.subject.trim() || '(sans objet)', sentAt, sentAt, draft.text_body, rawObjectKey, displayHtml),
+        ) VALUES (?, ?, ?, ?, 'Courrier', ?, ?, ?, ?, ?, ?, ?, 'Imbox', 'cleared', 1, NULL, 1, ?)
+      `).bind(messageRowId, messageId, fromAddress, envelopeRecipients.join(', '), fromAddress, draft.subject.trim() || '(sans objet)', sentAt, sentAt, draft.text_body, rawObjectKey, sender.domain, displayHtml),
       ...copiedAttachments.map(({ id: attachmentId, objectKey, file }, index) => bindings.DB.prepare(`
         INSERT INTO attachments (
           id, message_id, filename, mime_type, size_bytes, object_key, content_id, disposition,
@@ -300,12 +321,12 @@ export default defineEventHandler(async (event) => {
         file.disposition === 'inline' ? file.content_id : null, file.disposition,
         attachmentSearch[index]?.text || '', attachmentSearch[index]?.status || 'pending',
       )),
-      bindings.DB.prepare(`DELETE FROM outgoing_drafts WHERE id = ? AND mailbox_id = ? AND status = 'sending'
+      bindings.DB.prepare(`DELETE FROM outgoing_drafts WHERE id = ? AND sender_mailbox_id = ? AND status = 'sending'
         AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}`)
         .bind(id, senderMailboxId, user.activeWorkspaceId),
     ])
   } catch {
-    throw createError({ statusCode: 500, statusMessage: 'Le message a été accepté par Cloudflare, mais Courrier n’a pas pu terminer son archivage. Vérifie la boîte destinataire avant de réessayer.' })
+    throw createError({ statusCode: 500, statusMessage: 'Le message a été accepté par le service d’envoi, mais Courrier n’a pas pu terminer son archivage. Vérifie la boîte destinataire avant de réessayer.' })
   }
 
   return { id: messageRowId, messageId, sentAt, folder: 'Imbox' }

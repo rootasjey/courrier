@@ -47,7 +47,10 @@
           <div v-if="loading" class="compose-state">{{ $t('composer.loading') }}</div>
           <div v-else-if="loadFailed && !draftId" class="compose-state compose-error" role="alert">
             <p>{{ error }}</p>
-            <button class="compose-secondary" type="button" @click="loadDraft">{{ $t('common.retry') }}</button>
+            <button class="compose-secondary" type="button" @click="loadDraft()">{{ $t('common.retry') }}</button>
+          </div>
+          <div v-else-if="!draftId && !senders.length" class="compose-state" role="status">
+            {{ $t('composer.noSender') }}
           </div>
           <template v-else>
             <div class="compose-body">
@@ -55,6 +58,11 @@
                 <span class="sr-only">{{ $t('composer.subject') }}</span>
                 <input ref="subjectInput" v-model="subject" class="compose-subject-input" type="text" :placeholder="$t('composer.newMessage')" :disabled="sending || draftStatus === 'sending'" @keydown.enter.prevent="focusRecipientInput">
               </label>
+              <MailSenderPicker
+                v-model="senderId"
+                :senders="senders"
+                :disabled="sending || confirmSend || draftStatus === 'sending'"
+              />
               <div class="compose-fields">
                 <div class="compose-recipient-line">
                   <span class="compose-recipient-line-label">{{ $t('composer.to') }}</span>
@@ -111,10 +119,16 @@
                 <div v-for="attachment in attachments" :key="attachment.id" class="compose-attachment">
                   <span class="compose-attachment-icon" aria-hidden="true">{{ attachment.disposition === 'inline' ? '▧' : '↗' }}</span>
                   <span class="compose-attachment-name"><strong>{{ attachment.filename }}</strong><small>{{ formatSize(attachment.sizeBytes) }}{{ attachment.disposition === 'inline' ? ` · ${$t('composer.inlineImage')}` : '' }}</small></span>
-                  <button type="button" :aria-label="$t('composer.removeAttachment', { filename: attachment.filename })" :disabled="sending || draftStatus === 'sending'" @click="removeAttachment(attachment)">×</button>
+                  <button type="button" :aria-label="$t('composer.removeAttachment', { filename: attachment.filename })" :disabled="conflict || sending || draftStatus === 'sending'" @click="removeAttachment(attachment)">×</button>
                 </div>
               </div>
 
+              <MailDraftConflict
+                v-if="conflict"
+                :busy="loading || saving || sending || uploading"
+                @reload="loadDraft(draftId, false)"
+                @close="closeLocal"
+              />
               <p v-if="uploading" class="compose-status" role="status">{{ $t('composer.addingFiles') }}</p>
               <p v-else-if="error" class="compose-error" role="alert">{{ error }}</p>
               <p v-else-if="draftStatus === 'sending'" class="compose-status" role="status">{{ $t('composer.sendUncertain') }}</p>
@@ -130,11 +144,11 @@
                 </p>
               </div>
               <NTooltip :content="$t('composer.attachFiles')" :una="{ tooltipContent: 'compose-tooltip-content z-[100]' }">
-                <button class="compose-tool-button compose-icon-action" type="button" :aria-label="$t('composer.attachFiles')" :disabled="sending || draftStatus === 'sending'" @click="chooseFiles('attachment')">
+                <button class="compose-tool-button compose-icon-action" type="button" :aria-label="$t('composer.attachFiles')" :disabled="conflict || sending || draftStatus === 'sending'" @click="chooseFiles('attachment')">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7.3 10.8 5.1-5.1a2.6 2.6 0 0 1 3.7 3.7l-7.2 7.2a4.2 4.2 0 0 1-5.9-5.9l7.1-7.1" /></svg>
                 </button>
               </NTooltip>
-              <NTooltip v-if="draftId" :content="$t('composer.deleteDraft')" :una="{ tooltipContent: 'compose-tooltip-content z-[100]' }">
+              <NTooltip v-if="draftId && !conflict" :content="$t('composer.deleteDraft')" :una="{ tooltipContent: 'compose-tooltip-content z-[100]' }">
                 <button class="compose-discard compose-icon-action" type="button" :aria-label="$t('composer.deleteDraft')" :disabled="sending || draftStatus === 'sending'" @click="discardDraft">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5.5h13m-11.5 0 .7 11h8.6l.7-11M7.5 5.5V3.8h5v1.7m-3.5 3v5m2-5v5" /></svg>
                 </button>
@@ -165,9 +179,13 @@
               <p class="dialog-kicker">{{ $t('composer.reviewBeforeSend') }}</p>
               <NDialogTitle class="dialog-title">{{ $t('composer.confirmSendTitle') }}</NDialogTitle>
               <NDialogDescription class="screener-confirm-copy">
-                {{ $t('composer.willSendFrom') }} <strong>courrier-test@verbatims.cc</strong> {{ $t('composer.to') }} {{ toRecipientList.join(', ') }}
-                <template v-if="ccRecipientList.length">, {{ $t('composer.ccTo') }} {{ ccRecipientList.join(', ') }}</template>
-                <template v-if="bccRecipientList.length">, {{ $t('composer.bccTo') }} {{ bccRecipientList.join(', ') }}</template>.
+                <MailAddressSummary
+                  :sender="sender?.address || ''"
+                  :to="toRecipientList.join(', ')"
+                  :cc="ccRecipientList.join(', ')"
+                  :bcc="bccRecipientList.join(', ')"
+                  :attachments="attachments.map(file => file.filename)"
+                />
               </NDialogDescription>
             </header>
             <footer class="dialog-actions">
@@ -204,6 +222,8 @@
 </template>
 
 <script setup lang="ts">
+import type { SenderOptions } from '#shared/utils/sender-identity'
+import { isDraftConflict } from '~/utils/draft-conflict'
 import { useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
@@ -212,13 +232,14 @@ import Placeholder from '@tiptap/extension-placeholder'
 import { estimateOutgoingEmailBytes, formatEmailSize, OUTBOUND_MESSAGE_BUDGET_BYTES } from '#shared/utils/outgoing-email-size'
 
 type ComposeAttachment = { id: string, filename: string, mimeType: string, sizeBytes: number, contentId: string, disposition: 'attachment' | 'inline' }
-type ComposeDraft = { id: string, to: string, cc?: string, bcc?: string, subject: string, content: Record<string, unknown>, status: 'draft' | 'sending', updatedAt?: string, attachments: ComposeAttachment[] }
+type ComposeDraft = { id: string, revision?: string, senderId?: string | null, to: string, cc?: string, bcc?: string, subject: string, content: Record<string, unknown>, status: 'draft' | 'sending', updatedAt?: string, attachments: ComposeAttachment[] }
 type InitialDraft = { to: string, subject: string, body: string }
 
 const props = defineProps<{ open: boolean, draftId?: string | null, initialDraft?: InitialDraft | null, newMessageRequest?: number }>()
 const emit = defineEmits<{ 'update:open': [value: boolean], sent: [messageId: string], 'show-drafts': [] }>()
 const { $t } = useI18n()
 
+const { sender, senderId, senders, selectSender, confirmation, resetSender, revision: draftRevision } = useSenderIdentity()
 const draftId = ref('')
 const draftCount = ref(0)
 const subject = ref('')
@@ -237,7 +258,9 @@ const saving = ref(false)
 const saved = ref(false)
 const uploading = ref(false)
 const sending = ref(false)
+const conflict = ref(false)
 const confirmSend = ref(false)
+let reviewed: (ReturnType<typeof confirmation> & { attachmentIds: string[], id: string }) | null = null
 const confirmDiscard = ref(false)
 const discarding = ref(false)
 const sendAttempted = ref(false)
@@ -313,8 +336,8 @@ const recipientError = computed(() => !toRecipientList.value.length
   : sendAttempted.value && (recipientList.value.length > 50 || recipientList.value.some(address => !isValidRecipient(address)))
     ? $t('composer.recipientInvalid')
     : '')
-const canRequestSend = computed(() => Boolean(hasSendableContent.value && !loading.value && !uploading.value && !sending.value && draftStatus.value === 'draft' && estimatedEmailBytes.value <= OUTBOUND_MESSAGE_BUDGET_BYTES))
-const canSend = computed(() => Boolean(draftId.value && toRecipientList.value.length && !recipientError.value && !recipientList.value.some(address => !isValidRecipient(address)) && estimatedEmailBytes.value <= OUTBOUND_MESSAGE_BUDGET_BYTES && !loading.value && !uploading.value && !sending.value && draftStatus.value === 'draft' && (editor.value?.getText().trim() || attachments.value.length)))
+const canRequestSend = computed(() => Boolean(!conflict.value && sender.value && hasSendableContent.value && !loading.value && !uploading.value && !sending.value && draftStatus.value === 'draft' && estimatedEmailBytes.value <= OUTBOUND_MESSAGE_BUDGET_BYTES))
+const canSend = computed(() => Boolean(!conflict.value && sender.value && draftId.value && toRecipientList.value.length && !recipientError.value && !recipientList.value.some(address => !isValidRecipient(address)) && estimatedEmailBytes.value <= OUTBOUND_MESSAGE_BUDGET_BYTES && !loading.value && !uploading.value && !sending.value && draftStatus.value === 'draft' && (editor.value?.getText().trim() || attachments.value.length)))
 
 watch(() => [props.open, props.draftId] as const, (values, previous = [false, null]) => {
   if (!import.meta.client) return
@@ -350,20 +373,24 @@ watch(() => [props.open, mode.value] as const, ([open, currentMode]) => {
   document.body.classList.toggle(fullscreenScrollLockClass, shouldLockScroll)
 }, { immediate: true, flush: 'post' })
 
-watch([to, recipientEntry, cc, bcc, subject], () => scheduleSave())
+watch([to, recipientEntry, cc, bcc, subject, senderId], () => scheduleSave())
 
-async function loadDraft(requestedDraftId: string | null | undefined = props.draftId) {
+async function loadDraft(requestedDraftId: string | null | undefined = props.draftId, useInitialDraft = true) {
   if (loading.value) return
   loading.value = true
   error.value = ''
   loadFailed.value = false
   hydrating = true
   try {
-    const draft = requestedDraftId
+    const options = await $fetch<SenderOptions>('/api/mailboxes/senders')
+    if (!requestedDraftId && !options.senders.length) return
+    const draft: ComposeDraft = requestedDraftId
       ? await $fetch<ComposeDraft>(`/api/outgoing-drafts/${encodeURIComponent(requestedDraftId)}`)
       : { id: '', to: '', cc: '', bcc: '', subject: '', content: { type: 'doc', content: [{ type: 'paragraph' }] }, status: 'draft' as const, attachments: [] }
+    selectSender(options, requestedDraftId ? draft : null)
+    conflict.value = false
     draftId.value = draft.id
-    const initialDraft = !requestedDraftId ? props.initialDraft : null
+    const initialDraft = !requestedDraftId && useInitialDraft ? props.initialDraft : null
     const loadedRecipients = splitRecipients(initialDraft?.to ?? draft.to)
     to.value = loadedRecipients.filter(isValidRecipient).join(', ')
     const loadedCc = splitRecipients(draft.cc || '')
@@ -381,7 +408,7 @@ async function loadDraft(requestedDraftId: string | null | undefined = props.dra
     const initialContent = initialDraft ? plainTextToDocument(initialDraft.body) : null
     editor.value?.commands.setContent(initialContent || draft.content || { type: 'doc', content: [{ type: 'paragraph' }] })
     editor.value?.setEditable(draft.status === 'draft')
-    saved.value = Boolean(requestedDraftId && draft.updatedAt)
+    saved.value = Boolean(requestedDraftId && draft.revision)
     savedRevision = saveRevision
     await refreshDraftCount()
   } catch (cause) {
@@ -429,11 +456,13 @@ async function refreshDraftCount() {
 
 function scheduleSave() {
   if (hydrating || (!draftId.value && !hasMeaningfulDraftContent.value) || draftStatus.value !== 'draft' || !props.open) return
+  reviewed = null
+  confirmSend.value = false
   saveRevision += 1
   saved.value = false
   error.value = ''
   if (saveTimer) clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => { void saveDraft() }, 700)
+  if (!conflict.value) saveTimer = setTimeout(() => { void saveDraft() }, 700)
 }
 
 function draftPayload() {
@@ -444,6 +473,8 @@ function draftPayload() {
   }
   const recipients = (value: string, entry: string) => [value.trim(), entry.trim()].filter(Boolean).join(', ')
   return {
+    senderId: sender.value?.id,
+    expectedRevision: draftRevision.value || null,
     to: recipients(to.value, pending.to.join(', ')),
     cc: recipients(cc.value, pending.cc.join(', ')),
     bcc: recipients(bcc.value, pending.bcc.join(', ')),
@@ -455,7 +486,7 @@ function draftPayload() {
 async function saveDraft(): Promise<boolean> {
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = undefined
-  if (draftStatus.value !== 'draft') return false
+  if (conflict.value || draftStatus.value !== 'draft') return false
   if (!editor.value) return !draftId.value && !hasMeaningfulDraftContent.value && !forceDraftCreation
   if (!draftId.value && !hasMeaningfulDraftContent.value && !forceDraftCreation) return true
   if (draftId.value && saved.value && saveRevision === savedRevision && !forceDraftCreation) return true
@@ -468,6 +499,10 @@ async function saveDraft(): Promise<boolean> {
     return result
   }
 
+  if (!draftId.value && !sender.value) {
+    error.value = $t(senders.value.length ? 'composer.chooseSender' : 'composer.noSender')
+    return false
+  }
   const revision = saveRevision
   saving.value = true
   error.value = ''
@@ -477,16 +512,19 @@ async function saveDraft(): Promise<boolean> {
       if (!draftId.value) {
         const draft = await $fetch<ComposeDraft>('/api/outgoing-drafts', { method: 'POST', body: payload })
         draftId.value = draft.id
+        draftRevision.value = draft.revision || ''
         draftCount.value += 1
         forceDraftCreation = false
       } else {
-        await $fetch(`/api/outgoing-drafts/${encodeURIComponent(draftId.value)}`, { method: 'PATCH', body: payload })
+        const result = await $fetch<{ revision: string }>(`/api/outgoing-drafts/${encodeURIComponent(draftId.value)}`, { method: 'PATCH', body: payload })
+        draftRevision.value = result.revision
       }
       savedRevision = revision
       if (revision === saveRevision) saved.value = true
       return true
     } catch (cause) {
-      error.value = readError(cause, $t('composer.saveError'))
+      conflict.value = Boolean(draftId.value && isDraftConflict(cause))
+      error.value = conflict.value ? '' : readError(cause, $t('composer.saveError'))
       return false
     } finally {
       saving.value = false
@@ -500,6 +538,7 @@ async function saveDraft(): Promise<boolean> {
 }
 
 function chooseFiles(disposition: 'attachment' | 'inline') {
+  if (conflict.value) return
   nextDisposition.value = disposition
   if (attachmentInput.value) {
     attachmentInput.value.accept = disposition === 'inline' ? 'image/jpeg,image/png,image/gif,image/webp' : ''
@@ -544,7 +583,7 @@ async function onFilesSelected(event: Event) {
 }
 
 async function removeAttachment(attachment: ComposeAttachment) {
-  if (!draftId.value) return
+  if (conflict.value || !draftId.value) return
   try {
     await $fetch(`/api/outgoing-drafts/${encodeURIComponent(draftId.value)}/attachments/${encodeURIComponent(attachment.id)}`, { method: 'DELETE' })
     attachments.value = attachments.value.filter(item => item.id !== attachment.id)
@@ -597,38 +636,52 @@ async function requestSend() {
   sendAttempted.value = true
   if (recipientError.value || !canRequestSend.value) return
   if (!await saveDraft()) return
-  if (!canSend.value || !saved.value) return
+  if (!canSend.value || !saved.value || !draftRevision.value || saveRevision !== savedRevision) return
+  reviewed = { ...confirmation(), id: draftId.value, attachmentIds: attachments.value.map(file => file.id) }
   confirmSend.value = true
 }
 
 async function sendDraft() {
-  if (!draftId.value || !canSend.value) return
+  if (!draftId.value || !canSend.value || !confirmSend.value || !reviewed
+    || reviewed.id !== draftId.value || reviewed.revision !== draftRevision.value || !saved.value) return
+  const confirmed = reviewed
+  reviewed = null
   sending.value = true
   error.value = ''
   confirmSend.value = false
   try {
-    const result = await $fetch<{ id: string }>(`/api/outgoing-drafts/${encodeURIComponent(draftId.value)}/send`, { method: 'POST' })
+    const result = await $fetch<{ id: string }>(`/api/outgoing-drafts/${encodeURIComponent(draftId.value)}/send`, { method: 'POST', body: confirmed })
     emit('sent', result.id)
     emit('update:open', false)
     reset()
   } catch (cause) {
     error.value = readError(cause, $t('composer.sendError'))
-    if (error.value.includes('état est incertain') || error.value.includes('accepté par Cloudflare')) {
+    if (error.value.includes('est incertain') || error.value.includes('accepté par le service d’envoi')) {
       draftStatus.value = 'sending'
       editor.value?.setEditable(false)
+    } else if (isDraftConflict(cause)) {
+      conflict.value = true
+      saved.value = false
+      error.value = ''
     }
   } finally {
     sending.value = false
   }
 }
 
+function closeLocal() {
+  if (!conflict.value || loading.value || saving.value || sending.value || uploading.value) return
+  emit('update:open', false)
+  reset()
+}
+
 async function discardDraft() {
-  if (!draftId.value || discarding.value) return
+  if (conflict.value || !draftId.value || discarding.value) return
   confirmDiscard.value = true
 }
 
 async function confirmDiscardDraft() {
-  if (!draftId.value || discarding.value) return
+  if (conflict.value || !draftId.value || discarding.value) return
   discarding.value = true
   try {
     await $fetch(`/api/outgoing-drafts/${encodeURIComponent(draftId.value)}`, { method: 'DELETE' })
@@ -644,7 +697,7 @@ async function confirmDiscardDraft() {
 
 async function closeComposer() {
   if (sending.value) return
-  if (!await saveDraft()) return
+  if (draftStatus.value !== 'sending' && !await saveDraft()) return
   emit('update:open', false)
 }
 
@@ -684,8 +737,7 @@ async function handleNewMessageRequest() {
     if (!await saveDraft()) return
     await transitionComposerMode('full')
     reset()
-    await nextTick()
-    subjectInput.value?.focus()
+    await loadDraft(null, false)
     return
   }
 
@@ -710,6 +762,10 @@ function reset() {
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = undefined
   draftId.value = ''
+  reviewed = null
+  conflict.value = false
+  confirmSend.value = false
+  resetSender()
   resetRecipients()
   subject.value = ''
   attachments.value = []

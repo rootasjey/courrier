@@ -118,6 +118,8 @@ test('platform administration routes fail closed for unlisted paths and methods'
 })
 
 test('workspace management routes are limited to exact methods and UUID resources', () => {
+  assert.equal(isWorkspaceManagementEndpoint('/api/workspace/primary-sender', 'PUT'), true)
+  assert.equal(isWorkspaceManagementEndpoint('/api/workspace/primary-sender', 'GET'), false)
   assert.equal(isWorkspaceManagementEndpoint('/api/workspace/management', 'GET'), true)
   assert.equal(isWorkspaceManagementEndpoint('/api/workspace/management', 'POST'), false)
   assert.equal(isWorkspaceManagementEndpoint('/api/workspace/mailbox-access', 'GET'), true)
@@ -133,6 +135,8 @@ test('workspace management routes are limited to exact methods and UUID resource
 })
 
 test('mail permissions are method-specific and unknown endpoints are denied', () => {
+  assert.equal(permissionFor('/api/mailboxes/senders', 'GET'), 'mail.write')
+  assert.equal(permissionFor('/api/mailboxes/senders', 'POST'), null)
   assert.equal(permissionFor('/api/messages', 'GET'), 'mail.read')
   assert.equal(permissionFor('/api/contacts/profile', 'GET'), 'mail.read')
   assert.equal(permissionFor('/api/contacts/profile', 'PUT'), 'mail.write')

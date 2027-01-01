@@ -1,5 +1,34 @@
 # Brouillons et réponses
 
+## Choix de l’expéditeur (CART-93, migrations 0044 et 0045)
+
+La réception, le droit de lire une boîte et le droit d’envoyer sont trois choses distinctes.
+
+- Dans **Espace → Adresse d’envoi principale**, le propriétaire ou un administrateur choisit le défaut des nouveaux messages après une vérification de sécurité récente. Ce choix ne donne aucun droit et ne modifie pas les brouillons existants.
+- Pour une réponse, Courrier privilégie la boîte de livraison (enveloppe SMTP, y compris en Cci) ou l’expéditeur du message sortant auquel on répond. Le fil reste dans le même domaine. Si cette boîte ne permet pas l’envoi, il faut choisir explicitement une autre identité autorisée du domaine. Courrier ne bascule pas sur le pilote.
+- L’adresse du brouillon et celle de la confirmation proviennent de la même sélection. Changer d’identité ne déplace pas le brouillon vers une autre boîte. Au moment d’envoyer, Courrier vérifie les droits, l’adresse, la version du brouillon et le domaine. Un envoi dont l’acceptation reste incertaine ne doit pas être rejoué automatiquement.
+
+### Confirmation et modifications concurrentes
+
+La migration 0045 ajoute une révision aux deux types de brouillons. Un ancien brouillon ou une réponse restaurée utilise son identifiant jusqu’à la première modification. L’horodatage reste réservé à l’affichage. Chaque sauvegarde produit une révision unique et compare la révision de départ avec celle en base, y compris si deux onglets enregistrent dans la même milliseconde. Une première sauvegarde de réponse ne peut pas écraser une réponse existante. Réduire la réponse attend la sauvegarde, sans effacer le texte si elle échoue.
+
+La confirmation d’un nouveau message inclut les identifiants des fichiers affichés. L’envoi vérifie la révision, l’identité et l’ensemble exact des pièces jointes dans la requête qui verrouille le brouillon. Une modification dans un autre onglet exige une nouvelle lecture et une nouvelle confirmation. Les clients ouverts avant la mise à jour doivent être rechargés.
+
+### Configuration et limites
+
+Appliquer les deux migrations avant le Worker, sans modification de brouillon en cours. La migration 0044 conserve l’identité du pilote uniquement si la boîte exacte de l’espace historique est active et son domaine vérifié. Les anciennes réponses et les réponses restaurées sans identité nécessitent une sélection explicite. Les paramètres d’envoi ne sont pas inclus dans les archives de courrier.
+
+Le binding `EMAIL` reste limité au pilote et aux notifications techniques (invitations, réinitialisations). Ne pas élargir sa liste d’expéditeurs pour ouvrir un nouvel espace. La [FAQ de Cloudflare](https://developers.cloudflare.com/email-service/reference/faq/) indique que ce service est exclusivement transactionnel. Le sélecteur ne transforme pas ce service en fournisseur de correspondance humaine.
+
+Pour activer une nouvelle adresse, l’opérateur doit :
+
+1. Choisir un fournisseur autorisant la correspondance humaine et vérifier le domaine auprès de ce fournisseur. Contrôler le SPF du domaine d’enveloppe, la signature DKIM et l’alignement DMARC avec le From visible. Ne pas dupliquer les TXT SPF ni remplacer des enregistrements existants sans vérification. La preuve TXT de propriété dans Courrier ne suffit pas.
+2. Relier un service distinct `CORRESPONDENCE` avec une méthode RPC `send(message)` acceptant la forme `EmailMessageBuilder` et renvoyant `{ messageId: '<id@domaine>' }` après acceptation. Il doit préserver les destinataires, pièces jointes, In-Reply-To et References, appliquer sa propre liste d’expéditeurs et tenir les Cci hors des en-têtes visibles. Aucun fournisseur supplémentaire n’est livré ni activé par ces migrations.
+3. Déclarer uniquement la boîte validée dans `mailbox_senders` avec son identifiant, l’espace, l’adresse exacte et le transport `correspondence`. Il n’existe pas de route utilisateur pour autoriser un domaine entier. Vérifier les accès individuels avant de choisir l’adresse principale.
+4. Tester sur une boîte contrôlée avec autorisation préalable. Contrôler le From réel, les résultats SPF/DKIM/DMARC, le classement de la copie et le fil de réponse. Si le transport ou le droit manque, l’identité doit être absente du sélecteur.
+
+Les tests utilisent des domaines fictifs, un transport simulé et une base isolée. `npm run test:email` vérifie le stockage et les envois simulés ; `npm run test:auth` couvre les droits via HTTP et le parcours de rédaction dans Chromium. Ils ne prouvent pas la délivrabilité externe.
+
 ## État du pilote — 1 octobre 2026
 
 Cloudflare Email Sending indique `verbatims.cc` **Enabled** et **Configured** dans le compte Courrier. Le quota quotidien affiché est de 1 000 envois. Courrier utilise l’alias `courrier-test@verbatims.cc` comme expéditeur pour son premier parcours de réponse.
