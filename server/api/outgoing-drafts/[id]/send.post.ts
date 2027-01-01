@@ -1,3 +1,5 @@
+import { reserveSend } from '../../../utils/mail-outbox'
+import type { AccountUser } from '../../../utils/account-auth'
 import type { MailStorageBindings } from '../../../utils/mail-store'
 import { normalizeDraftRecipients, type OutgoingDraftAttachment } from '../../../utils/outgoing-draft-content'
 import { estimateOutgoingEmailBytes, OUTBOUND_MESSAGE_BUDGET_BYTES } from '../../../../shared/utils/outgoing-email-size'
@@ -103,15 +105,9 @@ export default defineEventHandler(async (event) => {
 
   const selection = await readBody<SenderConfirmation>(event)
   const sender = await confirmedSender(bindings, user, selection)
-  const { address: fromAddress, id: senderMailboxId } = sender
+  const senderMailboxId = sender.id
 
-  const resetDraft = (updatedAt = new Date().toISOString()) => bindings.DB!.prepare(`
-    UPDATE outgoing_drafts SET status = 'draft', updated_at = ?
-    WHERE id = ? AND sender_mailbox_id = ? AND status = 'sending'
-      AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
-  `).bind(updatedAt, id, senderMailboxId, user.activeWorkspaceId)
-
-  let draft = await bindings.DB.prepare(`
+  const draft = await bindings.DB.prepare(`
     SELECT id, to_address, cc_address, bcc_address, subject, html_body, text_body, status
     FROM outgoing_drafts WHERE id = ? AND sender_mailbox_id = ?
       AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
@@ -121,7 +117,6 @@ export default defineEventHandler(async (event) => {
   const recipients = normalizeDraftRecipients(draft.to_address)
   const ccRecipients = draft.cc_address ? normalizeDraftRecipients(draft.cc_address) : []
   const bccRecipients = draft.bcc_address ? normalizeDraftRecipients(draft.bcc_address) : []
-  const subject = draft.subject.replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim() || '(sans objet)'
   if (!recipients) throw createError({ statusCode: 400, statusMessage: 'Ajoute au moins une adresse valide dans le champ À.' })
   if (!ccRecipients || !bccRecipients) throw createError({ statusCode: 400, statusMessage: 'Vérifie les adresses des champs Cc et Cci.' })
   if (recipients.length + ccRecipients.length + bccRecipients.length > 50) throw createError({ statusCode: 400, statusMessage: 'Un message ne peut pas dépasser 50 destinataires au total.' })
@@ -145,25 +140,44 @@ export default defineEventHandler(async (event) => {
     || ids.some(value => typeof value !== 'string' || !value || value.length > 256)) {
     throw createError({ statusCode: 409, statusMessage: 'Vérifie les pièces jointes avant de confirmer.' })
   }
-  const claim = await bindings.DB.prepare(`
-    UPDATE outgoing_drafts SET status = 'sending', updated_at = ?
-    WHERE id = ? AND sender_mailbox_id = ? AND status = 'draft' AND coalesce(revision, id) = ?
-      AND (SELECT COUNT(*) FROM outgoing_draft_attachments WHERE draft_id = outgoing_drafts.id) = ?
-      AND NOT EXISTS (
-        SELECT 1 FROM outgoing_draft_attachments a WHERE a.draft_id = outgoing_drafts.id
-          AND a.id NOT IN (SELECT value FROM json_each(?))
-      )
-      AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
-  `).bind(new Date().toISOString(), id, senderMailboxId, sender.revision, ids.length, JSON.stringify(ids), user.activeWorkspaceId).run()
-  if (!claim.meta.changes) throw createError({ statusCode: 409, statusMessage: 'Le brouillon ou ses pièces jointes ont changé. Recharge-le avant de confirmer.' })
+  const pending = await reserveSend(bindings, user, {
+    kind: 'message', draftId: id, targetId: id,
+    sender, delayed: selection.delayed,
+    claim: revision => bindings.DB.prepare(`
+      UPDATE outgoing_drafts SET status = 'sending', revision = ?, updated_at = ?
+      WHERE id = ? AND sender_mailbox_id = ? AND status = 'draft' AND coalesce(revision, id) = ?
+        AND (SELECT COUNT(*) FROM outgoing_draft_attachments WHERE draft_id = outgoing_drafts.id) = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM outgoing_draft_attachments a WHERE a.draft_id = outgoing_drafts.id
+            AND a.id NOT IN (SELECT value FROM json_each(?))
+        )
+        AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
+    `).bind(revision, new Date().toISOString(), id, senderMailboxId, sender.revision, ids.length, JSON.stringify(ids), user.activeWorkspaceId),
+  })
+  if (pending) return pending
+  return deliverMessage(bindings, user, id, sender)
+})
 
-  draft = await bindings.DB.prepare(`
-    SELECT id, to_address, cc_address, bcc_address, subject, html_body, text_body, status FROM outgoing_drafts
+export async function deliverMessage(
+  bindings: MailStorageBindings, user: AccountUser, id: string,
+  sender: { id: string, address: string, revision: string },
+) {
+  const selection = { senderId: sender.id, senderAddress: sender.address, revision: sender.revision }
+  const { address: fromAddress, id: senderMailboxId } = sender
+  const resetDraft = (updatedAt = new Date().toISOString()) => bindings.DB!.prepare(`
+    UPDATE outgoing_drafts SET status = 'draft', updated_at = ?
     WHERE id = ? AND sender_mailbox_id = ? AND status = 'sending'
       AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
-  `).bind(id, senderMailboxId, user.activeWorkspaceId).first<DraftRow>()
+  `).bind(updatedAt, id, senderMailboxId, user.activeWorkspaceId)
+
+  const draft = await bindings.DB.prepare(`
+    SELECT id, to_address, cc_address, bcc_address, subject, html_body, text_body, status FROM outgoing_drafts
+    WHERE id = ? AND sender_mailbox_id = ? AND status = 'sending' AND revision = ?
+      AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
+  `).bind(id, senderMailboxId, sender.revision, user.activeWorkspaceId).first<DraftRow>()
   if (!draft) throw createError({ statusCode: 409, statusMessage: 'Le brouillon a changé pendant la préparation de l’envoi.' })
 
+  const subject = draft.subject.replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim() || '(sans objet)'
   const attachmentRows = await bindings.DB.prepare(`
     SELECT id, filename, mime_type, size_bytes, object_key, content_id, disposition
     FROM outgoing_draft_attachments WHERE draft_id = ?
@@ -239,9 +253,9 @@ export default defineEventHandler(async (event) => {
   // again after the potentially slow R2 reads and text extraction.
   const accessible = await bindings.DB.prepare(`
     SELECT 1 AS allowed FROM outgoing_drafts WHERE id = ?
-      AND sender_mailbox_id = ? AND status = 'sending'
+      AND sender_mailbox_id = ? AND status = 'sending' AND revision = ?
       AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
-  `).bind(id, senderMailboxId, user.activeWorkspaceId).first()
+  `).bind(id, senderMailboxId, sender.revision, user.activeWorkspaceId).first()
   if (!accessible) throw createError({ statusCode: 403, statusMessage: 'Ce brouillon n’est plus disponible.' })
 
   const current = await confirmedSender(bindings, user, selection).catch(async (error) => {
@@ -310,7 +324,7 @@ export default defineEventHandler(async (event) => {
           subject, sent_at, received_at, text_body, raw_object_key, mailbox_domain,
           folder, screener_state, is_read, trashed_at, is_outgoing, html_body
         ) VALUES (?, ?, ?, ?, 'Courrier', ?, ?, ?, ?, ?, ?, ?, 'Imbox', 'cleared', 1, NULL, 1, ?)
-      `).bind(messageRowId, messageId, fromAddress, envelopeRecipients.join(', '), fromAddress, draft.subject.trim() || '(sans objet)', sentAt, sentAt, draft.text_body, rawObjectKey, sender.domain, displayHtml),
+      `).bind(messageRowId, messageId, fromAddress, envelopeRecipients.join(', '), fromAddress, draft.subject.trim() || '(sans objet)', sentAt, sentAt, draft.text_body, rawObjectKey, current.domain, displayHtml),
       ...copiedAttachments.map(({ id: attachmentId, objectKey, file }, index) => bindings.DB.prepare(`
         INSERT INTO attachments (
           id, message_id, filename, mime_type, size_bytes, object_key, content_id, disposition,
@@ -330,4 +344,4 @@ export default defineEventHandler(async (event) => {
   }
 
   return { id: messageRowId, messageId, sentAt, folder: 'Imbox' }
-})
+}

@@ -25,6 +25,7 @@ const getDraft = (await import('../server/api/outgoing-drafts/[id].get.ts')).def
 const send = (await import('../server/api/outgoing-drafts/[id]/send.post.ts')).default
 const replyDraft = (await import('../server/api/messages/[id]/draft.put.ts')).default
 const sendReply = (await import('../server/api/messages/[id]/send.post.ts')).default
+const { dispatchOutbox } = await import('../server/utils/dispatch-outbox.ts')
 const content = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Bonjour' }] }] }
 const body = { subject: 'Test local', to: 'recipient@example.test', content }
 const first = 'hello@wellness.test'
@@ -82,6 +83,72 @@ function fixture(t: TestContext) {
   }
   return { sqlite, user, event, env, sent, checkCopy }
 }
+
+async function queuedFixture(t: TestContext) {
+  const f = fixture(t)
+  f.sqlite.exec(readFileSync(new URL('../scripts/lib/local-outbox.sql', import.meta.url), 'utf8'))
+  const events: unknown[] = []
+  Object.assign(f.env, { MAIL_OUTBOX: {
+    async send(payload: unknown, options: unknown) { events.push([payload, options]) },
+  } })
+  const draft = await create(f.event('', body))
+  const ticket = await send(f.event(draft.id, {
+    delayed: true, senderId: 'a', senderAddress: first, revision: draft.revision, attachmentIds: [],
+  }))
+  assert.ok('jobId' in ticket)
+  const id = ticket.jobId
+  assert.deepEqual(events, [[{ jobId: id }, { delaySeconds: 10 }]])
+  const dispatch = () => dispatchOutbox(f.env as never, id)
+  const state = () => f.sqlite.prepare('SELECT state FROM mail_outbox WHERE id=?').get(id)?.state
+  const expire = () => f.sqlite.prepare('UPDATE mail_outbox SET due_at=0 WHERE id=?').run(id)
+  return { ...f, draft, dispatch, state, expire }
+}
+
+test('outbox waits for its deadline; concurrent and replayed jobs deliver just once', async (t) => {
+  const { dispatch, state, expire, sent } = await queuedFixture(t)
+  assert.ok(Number(await dispatch()) > 0)
+  assert.equal(state(), 'pending')
+  assert.equal(sent.length, 0)
+  expire()
+  await Promise.all([dispatch(), dispatch()])
+  await dispatch()
+  assert.equal(state(), 'sent')
+  assert.equal(sent.length, 1)
+})
+
+test('outbox rechecks the mailbox grant after the delay and releases denied drafts', async (t) => {
+  const { sqlite, draft, dispatch, state, expire, sent } = await queuedFixture(t)
+  sqlite.exec("DELETE FROM mailbox_access_grants WHERE mailbox_id='a'")
+  expire()
+  await dispatch()
+  assert.equal(state(), 'failed')
+  assert.equal(sent.length, 0)
+  assert.equal(sqlite.prepare('SELECT status FROM outgoing_drafts WHERE id=?').get(draft.id)?.status, 'draft')
+})
+
+test('outbox does not retry if the provider receipt is uncertain', async (t) => {
+  const { dispatch, state, expire, env } = await queuedFixture(t)
+  let attempts = 0
+  env.CORRESPONDENCE.send = async () => { attempts++; throw new Error('Lost receipt') }
+  expire()
+  await dispatch()
+  await dispatch()
+  assert.equal(state(), 'uncertain')
+  assert.equal(attempts, 1)
+})
+
+test('delayed request never falls back to immediate delivery, even if queueing fails', async (t) => {
+  const { sqlite, event, env, sent } = fixture(t)
+  const draft = await create(event('', body))
+  const payload = { delayed: true, senderId: 'a', senderAddress: first, revision: draft.revision, attachmentIds: [] }
+  await assert.rejects(send(event(draft.id, payload)), { statusCode: 503 })
+  sqlite.exec(readFileSync(new URL('../scripts/lib/local-outbox.sql', import.meta.url), 'utf8'))
+  Object.assign(env, { MAIL_OUTBOX: { async send() { throw new Error('Queue unavailable') } } })
+  await assert.rejects(send(event(draft.id, payload)), { statusCode: 503 })
+  assert.equal(sqlite.prepare('SELECT state FROM mail_outbox').get()?.state, 'failed')
+  assert.equal((await getDraft(event(draft.id))).status, 'draft')
+  assert.equal(sent.length, 0)
+})
 
 test('new mail uses the workspace primary; explicitly changing it preserves draft visibility and the sent MIME', async (t) => {
   const { event, sqlite, sent, checkCopy } = fixture(t)

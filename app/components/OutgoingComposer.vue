@@ -17,11 +17,11 @@
           </NTooltip>
         </div>
 
-        <section ref="composerWindow" v-show="mode !== 'minimized'" class="compose-window" :class="`is-${mode}`" role="dialog" :aria-modal="mode === 'full' ? 'true' : undefined" aria-labelledby="compose-title">
+        <section ref="composerWindow" v-show="mode !== 'minimized'" class="compose-window" :class="`is-${mode}`" role="dialog" :aria-modal="mode === 'full' && !queued ? 'true' : undefined" aria-labelledby="compose-title">
           <header class="compose-header">
             <h2 id="compose-title" :class="{ 'sr-only': mode === 'full' }">{{ $t('composer.newMessage') }}</h2>
             <div class="compose-window-actions">
-              <button class="compose-drafts-count" type="button" :disabled="loading" @click="openDrafts">
+              <button class="compose-drafts-count" type="button" :disabled="loading || sending" @click="openDrafts">
                 <span class="compose-drafts-icon i-tabler-egg" aria-hidden="true" />
                 {{ $t(draftCount === 1 ? 'composer.draftCountOne' : 'composer.draftCountMany', { count: draftCount }) }}
               </button>
@@ -53,7 +53,7 @@
             {{ $t('composer.noSender') }}
           </div>
           <template v-else>
-            <div class="compose-body">
+            <div class="compose-body" :inert="sending">
               <label class="compose-subject-block">
                 <span class="sr-only">{{ $t('composer.subject') }}</span>
                 <input ref="subjectInput" v-model="subject" class="compose-subject-input" type="text" :placeholder="$t('composer.newMessage')" :disabled="sending || draftStatus === 'sending'" @keydown.enter.prevent="focusRecipientInput">
@@ -134,7 +134,7 @@
               <p v-else-if="draftStatus === 'sending'" class="compose-status" role="status">{{ $t('composer.sendUncertain') }}</p>
             </div>
 
-            <footer class="compose-footer">
+            <footer class="compose-footer" :class="{ 'is-queued': queued }">
               <div class="compose-footer-status">
                 <span class="compose-save-status" role="status">{{ saving ? $t('composer.saving') : saved ? $t('composer.saved') : hasMeaningfulDraftContent ? $t('composer.draftInProgress') : '' }}</span>
                 <p class="compose-size-meter" :class="{ 'compose-size-over': estimatedEmailBytes > OUTBOUND_MESSAGE_BUDGET_BYTES }" role="status">
@@ -240,6 +240,7 @@ const emit = defineEmits<{ 'update:open': [value: boolean], sent: [messageId: st
 const { $t } = useI18n()
 
 const { sender, senderId, senders, selectSender, confirmation, resetSender, revision: draftRevision } = useSenderIdentity()
+const undo = useUndoSend()
 const draftId = ref('')
 const draftCount = ref(0)
 const subject = ref('')
@@ -258,6 +259,7 @@ const saving = ref(false)
 const saved = ref(false)
 const uploading = ref(false)
 const sending = ref(false)
+const queued = computed(() => sending.value && undo.visible.value.length > 0)
 const conflict = ref(false)
 const confirmSend = ref(false)
 let reviewed: (ReturnType<typeof confirmation> & { attachmentIds: string[], id: string }) | null = null
@@ -638,11 +640,12 @@ async function requestSend() {
   if (!await saveDraft()) return
   if (!canSend.value || !saved.value || !draftRevision.value || saveRevision !== savedRevision) return
   reviewed = { ...confirmation(), id: draftId.value, attachmentIds: attachments.value.map(file => file.id) }
+  if (undo.enabled.value) return sendDraft()
   confirmSend.value = true
 }
 
 async function sendDraft() {
-  if (!draftId.value || !canSend.value || !confirmSend.value || !reviewed
+  if (!draftId.value || !canSend.value || (!undo.enabled.value && !confirmSend.value) || !reviewed
     || reviewed.id !== draftId.value || reviewed.revision !== draftRevision.value || !saved.value) return
   const confirmed = reviewed
   reviewed = null
@@ -650,7 +653,11 @@ async function sendDraft() {
   error.value = ''
   confirmSend.value = false
   try {
-    const result = await $fetch<{ id: string }>(`/api/outgoing-drafts/${encodeURIComponent(draftId.value)}/send`, { method: 'POST', body: confirmed })
+    const url = `/api/outgoing-drafts/${encodeURIComponent(draftId.value)}/send`
+    const result = undo.enabled.value
+      ? await undo.submit<{ id: string }>(url, confirmed, draftRevision)
+      : await $fetch<{ id: string }>(url, { method: 'POST', body: confirmed })
+    if (!result || draftId.value !== confirmed.id) return
     emit('sent', result.id)
     emit('update:open', false)
     reset()
@@ -861,6 +868,7 @@ html.has-fullscreen-composer { scrollbar-gutter: stable; }
 .compose-status, .compose-error { margin: 0; padding: 6px 0; color: var(--muted); font-size: 12px; }
 .compose-error { color: #aa3d37; }
 .compose-footer { position: relative; display: flex; width: min(76vw, 1240px); flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 auto; padding: 14px 0 max(20px, env(safe-area-inset-bottom)); background: var(--paper); }
+.compose-footer.is-queued { visibility: hidden; }
 .compose-footer-status { display: flex; min-width: 0; flex: 1 1 300px; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; margin-right: auto; }
 .compose-save-status { min-width: 142px; color: var(--quiet); font-size: 11px; }
 .compose-tool-button { min-height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }

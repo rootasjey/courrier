@@ -56,6 +56,10 @@ async function prepare() {
       migrations_dir: path.join(root, 'migrations'),
     }],
     r2_buckets: [{ binding: 'MAIL_STORE', bucket_name: 'courrier-simulation' }],
+    queues: {
+      producers: [{ binding: 'MAIL_OUTBOX', queue: 'courrier-local-outbox' }],
+      consumers: [{ queue: 'courrier-local-outbox', max_batch_size: 1, max_batch_timeout: 1 }],
+    },
     send_email: [{
       name: 'CORRESPONDENCE',
       allowed_sender_addresses: [from],
@@ -77,7 +81,7 @@ async function prepare() {
     INSERT INTO password_credentials (user_id,password_hash,created_at,updated_at)
       VALUES ('${userId}','${hash}','${now}','${now}');
     INSERT INTO workspaces (id,name,created_at,updated_at) VALUES
-      ('demo-one','Corpinot · Simulation','${now}','${now}'),
+      ('demo-one','${domain} · Simulation','${now}','${now}'),
       ('demo-two','Autre espace · Simulation','${now}','${now}');
     INSERT INTO workspace_memberships (id,workspace_id,user_id,role,created_at) VALUES
       ('owner','demo-one','${userId}','owner','${now}'),
@@ -105,7 +109,11 @@ async function prepare() {
     VALUES ('draft-local','test-reception','${domain}','${recipient}',
       'Re: Test de réception · Simulation locale','Bien reçu.','${now}','${now}',NULL,'initial');
   `)
-  for (const command of [['migrations', 'apply', 'DB'], ['execute', 'DB', '--file', seed]]) {
+  for (const command of [
+    ['migrations', 'apply', 'DB'],
+    ['execute', 'DB', '--file', path.join(root, 'scripts/lib/local-outbox.sql')],
+    ['execute', 'DB', '--file', seed],
+  ]) {
     execFileSync(process.execPath, [wrangler, 'd1', ...command, ...local], {
       cwd: folder, env, stdio: ['ignore', 'pipe', 'inherit'],
     })

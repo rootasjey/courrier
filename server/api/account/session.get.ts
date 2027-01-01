@@ -1,5 +1,6 @@
 import { getAccountDb, isPlatformAdmin, requireSessionIdentity } from '../../utils/account-auth'
 import { isMfaFresh } from '../../utils/passkeys'
+import type { MailStorageBindings } from '../../utils/mail-store'
 import { isTroncheAvatarConfig, type TroncheAvatarConfig } from '#shared/utils/tronche-avatar'
 
 export default defineEventHandler(async (event) => {
@@ -54,6 +55,7 @@ export default defineEventHandler(async (event) => {
       avatarConfig,
     },
     activeWorkspaceId: membership?.id ?? null,
+    undoSend: Boolean((event.context.cloudflare?.env as MailStorageBindings | undefined)?.MAIL_OUTBOX),
     activeWorkspaceRole: membership?.role ?? null,
     isPlatformAdmin: platformAdmin,
     hasPasskeys,

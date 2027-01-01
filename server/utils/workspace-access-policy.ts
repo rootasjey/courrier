@@ -85,6 +85,7 @@ export function isPlatformAdminEndpoint(path: string, method: string) {
 
 export function permissionFor(path: string, method: string): WorkspaceMailPermission | null {
   const normalizedMethod = method.toUpperCase()
+  if ((normalizedMethod === 'GET' || normalizedMethod === 'DELETE') && /^\/api\/outbox\/[0-9a-f-]{36}$/i.test(path)) return 'mail.send'
   if (normalizedMethod === 'GET' || normalizedMethod === 'HEAD') {
     if (path === '/api/mailboxes/senders') return 'mail.write'
     if (path === '/api/export') return 'mail.export'

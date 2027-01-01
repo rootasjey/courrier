@@ -9,6 +9,7 @@
     />
     <NuxtPage :transition="pageTransition" :page-key="pageKey" />
     <PageLoadingIndicator />
+    <MailUndoBar v-if="!isPublicAuthRoute" />
     <CommandPalette v-if="!isPublicAuthRoute" v-model:open="commandPaletteOpen" />
   </div>
 </template>

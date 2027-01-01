@@ -226,6 +226,7 @@ export async function runMailboxScopeChecks(context) {
     const readableRoutes = routes.filter(({ method, path: route }) => method === 'GET'
       && route !== '/api/export'
       && route !== '/api/mailboxes/senders'
+      && !route.startsWith('/api/outbox/')
       && route !== '/api/workspace/management'
       && route !== '/api/workspace/mailbox-access'
       && route !== '/api/account/passkeys'
@@ -238,6 +239,9 @@ export async function runMailboxScopeChecks(context) {
     }
 
     assert.equal((await request('/api/mailboxes/senders', { cookie: state.viewerCookie })).response.status, 403)
+    for (const { path: route } of routes.filter(r => r.method === 'GET' && r.path.startsWith('/api/outbox/'))) {
+      assert.equal((await request(route, { cookie: state.viewerCookie })).response.status, 403)
+    }
     assert.equal((await request('/api/workspace/management', { cookie: state.viewerCookie })).response.status, 403)
     assert.equal((await request('/api/workspace/mailbox-access', { cookie: state.viewerCookie })).response.status, 403)
 

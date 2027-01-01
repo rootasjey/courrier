@@ -1137,6 +1137,7 @@ const animateActiveThreadMessage = computed(() => isReadingTogether.value || chr
 const usesInboxReaderLayout = computed(() => isInboxReader.value || ['Paper Trail', 'Reply Later', 'Set Aside'].includes(activeFolder.value))
 
 const mailReply = useMailReply({
+  undo: useUndoSend(),
   activeMessage: activeThreadMessage,
   canWrite: canWriteMail,
   translate: key => $t(key),

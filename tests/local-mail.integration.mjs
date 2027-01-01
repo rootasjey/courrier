@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
 
 // Called only by scripts/local-mail.mjs with its freshly seeded Wrangler instance.
 export async function checkLocalMail({ base, from, recipient, credentials }) {
@@ -62,10 +63,22 @@ export async function checkLocalMail({ base, from, recipient, credentials }) {
   assert.deepEqual(await deliveries(), [])
   console.log('PASS: sender selection, explicit save and workspace isolation')
 
-  const review = { ...identity, revision: reopened.revision }
+  const review = { ...identity, revision: reopened.revision, delayed: true }
   await request(path + '/send', 'POST', { ...review, senderAddress: 'hello@secondary.test' }, 409)
-  const reply = await request(path + '/send', 'POST', review)
-  await request(path + '/send', 'POST', review, 404)
+  const first = await request(path + '/send', 'POST', review)
+  assert.ok(first.jobId)
+  const statusUrl = ticket => '/api/outbox/' + ticket.jobId
+  await request(path + '/send', 'POST', review, 409)
+  await switchTo('demo-two')
+  await request(statusUrl(first), 'GET', undefined, 404)
+  await request(statusUrl(first), 'DELETE', undefined, 404)
+  await switchTo('demo-one')
+  assert.equal((await request(statusUrl(first), 'DELETE')).state, 'cancelled')
+  const restored = await request(path + '/draft')
+  assert.equal(restored.textBody, original.textBody)
+  assert.equal(restored.senderId, senderId)
+  assert.equal(restored.revision, first.jobId)
+  await request(path + '/send', 'POST', review, 409)
 
   const outgoing = await request('/api/outgoing-drafts', 'POST', {
     to: recipient,
@@ -81,9 +94,38 @@ export async function checkLocalMail({ base, from, recipient, credentials }) {
   const loaded = await request(url)
   assert.equal(loaded.senderId, senderId)
   assert.equal(loaded.attachments[0].id, attachment.id)
-  const message = await request(url + '/send', 'POST', {
-    ...identity, revision: loaded.revision, attachmentIds: [attachment.id],
+  const initialSend = await request(url + '/send', 'POST', {
+    ...identity, revision: loaded.revision, delayed: true, attachmentIds: [attachment.id],
   })
+  await request(url + '/attachments/' + attachment.id, 'DELETE', undefined, 409)
+  assert.equal((await request(statusUrl(initialSend), 'DELETE')).state, 'cancelled')
+  const savedAgain = await request(url)
+  assert.equal(savedAgain.status, 'draft')
+  assert.equal(savedAgain.attachments[0].id, attachment.id)
+  assert.equal(savedAgain.to, recipient)
+  assert.equal(savedAgain.subject, loaded.subject)
+  assert.deepEqual(savedAgain.content, loaded.content)
+  assert.deepEqual(await deliveries(), [])
+  console.log('PASS: cancellation restores both drafts and preserves attachments')
+
+  const started = Date.now()
+  const pendingReply = await request(path + '/send', 'POST', { ...review, revision: restored.revision })
+  const pendingMessage = await request(url + '/send', 'POST', {
+    ...identity, revision: savedAgain.revision, delayed: true, attachmentIds: [attachment.id],
+  })
+  assert.ok(pendingReply.dueAt >= started + 10_000)
+  // The client is idle. No callback or polling request triggers delivery.
+  await delay(7000)
+  assert.deepEqual(await deliveries(), [])
+  await delay(4700)
+  for (let attempt = 0; attempt < 20 && (await deliveries()).length < 2; attempt++) await delay(250)
+  const replyState = await request(statusUrl(pendingReply))
+  const messageState = await request(statusUrl(pendingMessage))
+  assert.equal(replyState.state, 'sent')
+  assert.equal(messageState.state, 'sent')
+  await request(statusUrl(pendingReply), 'DELETE', undefined, 409)
+  const reply = replyState.result
+  const message = messageState.result
 
   const sent = await deliveries()
   assert.equal(sent.length, 2)
@@ -91,10 +133,12 @@ export async function checkLocalMail({ base, from, recipient, credentials }) {
     assert.equal(mail.from, `"Courrier" <${from}>`)
     assert.deepEqual(mail.to, [recipient])
   }
-  const response = sent.find(mail => mail.messageId === reply.messageId)
+  const response = sent.find(mail => mail.subject.startsWith('Re:'))
+  assert.ok(Date.parse(response.sentAt) >= pendingReply.dueAt)
   assert.equal(response.headers['In-Reply-To'], '<courrier-local@example.test>')
   assert.equal(response.headers.References, '<courrier-local@example.test>')
-  const fresh = sent.find(mail => mail.messageId === message.messageId)
+  const fresh = sent.find(mail => mail.subject === 'Nouveau message local')
+  assert.ok(Date.parse(fresh.sentAt) >= pendingMessage.dueAt)
   assert.equal(fresh.subject, 'Nouveau message local')
   assert.equal(fresh.attachments[0].filename, 'preuve.txt')
   // The simulator measures the builder's base64 string, not the original bytes.

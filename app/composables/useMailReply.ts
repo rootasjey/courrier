@@ -1,6 +1,7 @@
 import { nextTick, ref, watch, type ComputedRef } from 'vue'
 import { isDraftConflict } from '../utils/draft-conflict'
 import { useSenderIdentity } from './useSenderIdentity'
+import type { useUndoSend } from './useUndoSend'
 import type { SenderOptions } from '#shared/utils/sender-identity'
 
 type ReplyableMessage = {
@@ -23,6 +24,7 @@ type SentReply = {
 }
 
 export function useMailReply(options: {
+  undo?: ReturnType<typeof useUndoSend>
   activeMessage: ComputedRef<ReplyableMessage | undefined>
   canWrite: ComputedRef<boolean>
   translate: (key: string) => string
@@ -193,21 +195,28 @@ export function useMailReply(options: {
       || persistedEdit !== editNumber || !sender.value || !body.value.trim()
       || !options.canWrite.value || options.activeMessage.value?.id !== draftTargetId.value) return
     review = confirmation()
+    if (options.undo?.enabled.value) return send()
     sendConfirmOpen.value = true
   }
 
   async function send() {
     if (!options.canWrite.value) return
+    const undo = options.undo?.enabled.value ? options.undo : null
     const messageId = draftTargetId.value
     if (!messageId || options.activeMessage.value?.id !== messageId || sending.value || !sender.value
-      || !sendConfirmOpen.value || !review || review.revision !== revision.value) return
+      || (!undo && !sendConfirmOpen.value) || !review || review.revision !== revision.value) return
     const confirmed = review
     review = null
     sending.value = true
     error.value = ''
     let sent: SentReply | undefined
     try {
-      sent = await $fetch<SentReply>(`/api/messages/${encodeURIComponent(messageId)}/send`, { method: 'POST', body: confirmed })
+      const url = `/api/messages/${encodeURIComponent(messageId)}/send`
+      const result = undo
+        ? await undo.submit<SentReply>(url, confirmed, revision)
+        : await $fetch<SentReply>(url, { method: 'POST', body: confirmed })
+      if (!result || messageId !== options.activeMessage.value?.id) return
+      sent = result
       sendConfirmOpen.value = false
       composerOpen.value = false
     } catch (sendError) {

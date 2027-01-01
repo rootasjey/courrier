@@ -16,15 +16,19 @@ La confirmation d’un nouveau message inclut les identifiants des fichiers affi
 
 ### Simuler un envoi avec Cloudflare sur son poste
 
-Lancer `npm run dev:mail-local` et ouvrir l’adresse locale affichée avec le compte de démonstration indiqué dans le terminal. Pour personnaliser l’expéditeur : `COURRIER_LOCAL_FROM=prenom@atelier.test npm run dev:mail-local`. Ne pas saisir de données réelles : le simulateur peut journaliser le contenu des messages.
+Lancer `npm run dev:mail-local` et ouvrir l’adresse locale affichée avec le compte de démonstration indiqué dans le terminal. Pour simuler les réponses du service Courrier : `COURRIER_LOCAL_FROM=hello@courrier.day npm run dev:mail-local`. Le domaine de l’adresse choisie détermine le nom de l’espace simulé. Ne pas saisir de données réelles : le simulateur peut journaliser le contenu des messages.
 
 1. Ouvrir le fil **Test de réception · Simulation locale** et choisir **Répondre**. Le brouillon « Bien reçu. » existe avant que l’expéditeur soit sélectionné.
-2. Cliquer sur **Utiliser …** dans le champ **De**, puis rouvrir le brouillon. L’adresse et le texte sont conservés. Une confirmation distincte reste nécessaire avant l’envoi.
-3. Créer un nouveau message pour `contact@example.test` : la boîte principale de l’espace est déjà sélectionnée. L’autre espace ne dispose d’aucun expéditeur.
+2. Cliquer sur **Utiliser …** dans le champ **De**, puis rouvrir le brouillon. L’adresse et le texte sont conservés.
+3. Cliquer sur **Envoyer**, puis sur **Annuler l’envoi** pendant le décompte de dix secondes. Le brouillon reste modifiable, avec ses destinataires et ses pièces jointes. Le principe est le même pour un nouveau message, une réponse et un transfert.
+4. Pour tester la fermeture de l’onglet, cliquer à nouveau sur **Envoyer**. Attendre l’apparition du décompte, puis fermer l’onglet en laissant le serveur de simulation tourner. L’envoi simulé part au plus tôt à l’expiration du délai. Fermer ou recharger la page ne constitue pas une annulation et ne réaffiche pas le bouton.
+5. Pour un nouveau message, utiliser `contact@example.test` : la boîte principale de l’espace est déjà sélectionnée. L’autre espace ne dispose d’aucun expéditeur.
 
-Le script génère sa propre configuration Wrangler dans un répertoire temporaire, avec D1 et R2 locaux. Seul le binding `CORRESPONDENCE` est présent : il utilise [la simulation locale de Cloudflare](https://developers.cloudflare.com/email-service/observability/local-development/sending/) avec `--local`, `remote: false`, un expéditeur et un destinataire fictif autorisé. Aucun envoi réseau, changement DNS ou accès aux boîtes réelles n’est nécessaire. Ctrl+C efface les données de la simulation.
+Le script génère sa propre configuration Wrangler dans un répertoire temporaire, avec D1, R2 et une file locale. Pour les e-mails, seul le binding `CORRESPONDENCE` est présent : il utilise [la simulation locale de Cloudflare](https://developers.cloudflare.com/email-service/observability/local-development/sending/) avec `--local`, `remote: false`, un expéditeur et un destinataire fictif autorisé. Aucun envoi réseau, changement DNS ou accès aux boîtes réelles n’est nécessaire. Ctrl+C efface les données de la simulation.
 
-`npm run test:mail-local` lance une instance jetable et contrôle les deux envois dans l’explorateur local de Wrangler, les références du fil, la pièce jointe, les droits et l’absence de doublon. Ces tests ne démontrent ni la livraison en production ni l’autorisation d’un usage particulier.
+Le simulateur seul configure `MAIL_OUTBOX` et crée la table temporaire de `scripts/lib/local-outbox.sql`. Le serveur réserve la révision du brouillon et confie uniquement un identifiant à la file. Seul l’auteur dans son espace peut annuler avant l’échéance. Le consommateur vérifie à nouveau les droits et n’expédie qu’une fois, même si la file rejoue l’événement. Une acceptation incertaine exige une vérification manuelle. Sans ce binding, l’interface garde la confirmation existante et le serveur refuse une demande différée plutôt que d’envoyer immédiatement. Ce prototype ne modifie ni les invitations ni la configuration de production.
+
+`npm run test:mail-local` lance une instance jetable et contrôle le délai, l’annulation, la restauration des brouillons, les deux envois dans l’explorateur local de Wrangler, les références du fil, la pièce jointe, les droits et l’absence de doublon. Ces tests ne démontrent ni la livraison en production ni l’autorisation d’un usage particulier.
 
 ### Configuration et limites
 
