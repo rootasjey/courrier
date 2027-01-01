@@ -32,10 +32,11 @@ export default defineEventHandler(async (event) => {
 
   const now = new Date().toISOString()
   const id = crypto.randomUUID()
+  const revision = crypto.randomUUID()
   const rendered = renderOutgoingDraft(content as TiptapNode, id, [])
   await bindings.DB.prepare(`
-    INSERT INTO outgoing_drafts (id, workspace_id, mailbox_id, sender_mailbox_id, to_address, cc_address, bcc_address, subject, content_json, html_body, text_body, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).bind(id, user.activeWorkspaceId, mailboxId, mailboxId, to.trim(), cc.trim(), bcc.trim(), subject.trim(), contentJson, rendered.html, rendered.text, now, now).run()
-  return { id, senderId: mailboxId, to: to.trim(), cc: cc.trim(), bcc: bcc.trim(), subject: subject.trim(), content, status: 'draft', updatedAt: now, attachments: [] }
+    INSERT INTO outgoing_drafts (id, revision, workspace_id, mailbox_id, sender_mailbox_id, to_address, cc_address, bcc_address, subject, content_json, html_body, text_body, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(id, revision, user.activeWorkspaceId, mailboxId, mailboxId, to.trim(), cc.trim(), bcc.trim(), subject.trim(), contentJson, rendered.html, rendered.text, now, now).run()
+  return { id, revision, senderId: mailboxId, to: to.trim(), cc: cc.trim(), bcc: bcc.trim(), subject: subject.trim(), content, status: 'draft', updatedAt: now, attachments: [] }
 })

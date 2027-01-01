@@ -5,25 +5,25 @@ export function useSenderIdentity() {
   const senders = ref<SenderIdentity[]>([])
   const senderId = ref('')
   const sender = computed(() => senders.value.find(row => row.id === senderId.value))
-  const updatedAt = ref('')
+  const revision = ref('')
 
   function resetSender() {
     senderId.value = ''
     senders.value = []
-    updatedAt.value = ''
+    revision.value = ''
   }
 
-  function selectSender(options: SenderOptions, draft?: { senderId?: string | null, updatedAt?: string } | null) {
+  function selectSender(options: SenderOptions, draft?: { senderId?: string | null, revision?: string } | null) {
     senders.value = options.senders
     // Existing drafts require a new explicit choice if access has been lost.
     const preferred = draft ? draft.senderId : options.suggestedId
     senderId.value = options.senders.find(row => row.id === preferred)?.id ?? ''
-    updatedAt.value = draft?.updatedAt || ''
+    revision.value = draft?.revision || ''
   }
 
   function confirmation() {
-    return { senderId: sender.value?.id, senderAddress: sender.value?.address, updatedAt: updatedAt.value }
+    return { senderId: sender.value?.id, senderAddress: sender.value?.address, revision: revision.value }
   }
 
-  return { senders, senderId, sender, updatedAt, resetSender, selectSender, confirmation }
+  return { senders, senderId, sender, revision, resetSender, selectSender, confirmation }
 }

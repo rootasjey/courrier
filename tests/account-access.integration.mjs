@@ -508,7 +508,21 @@ async function checkMailWriteUiInChromium(memberCookie, viewerCookie, configPath
     await waitFor("document.querySelector('.reply-composer .mail-sender select')?.value === 'mailbox-a1'", 'reply uses the receiving mailbox')
     assert.ok(!requestLog.some(item => /\/send(?:\?|$)/u.test(item.url)), 'Opening a reply must not send email.')
 
+    // Type and minimize in one turn, before the 650 ms debounce fires.
+    await evaluate(`(() => {
+      const field = document.querySelector('.reply-composer textarea')
+      field.value = 'Derniers caractères'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      document.querySelector('.reply-secondary').click()
+    })()`)
+    await waitFor("!document.querySelector('.reply-composer')", 'save before minimizing reply')
+    await evaluate(`Array.from(document.querySelectorAll('.thread-action-footer button'))
+      .find(button => /Répondre|Reply/.test(button.innerText)).click()`)
+    await waitFor("document.querySelector('.reply-composer textarea')?.value === 'Derniers caractères'", 'text retained on fast reopen')
+    assert.equal(await evaluate("document.querySelector('.reply-composer .mail-sender select')?.value"), 'mailbox-a1')
+    console.log('PASS browser: minimizing before autosave preserves the reply and sender.')
     await clickSelector('.reply-secondary')
+    await waitFor("!document.querySelector('.reply-composer')", 'close saved reply')
     const forwardButton = await evaluate("(() => { const element = Array.from(document.querySelectorAll('.thread-action-footer button')).find(button => /Transférer|Forward/.test(button.innerText)); if (!element) return null; const rect = element.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } })()")
     assert.ok(forwardButton, 'Member reader should expose the forward button.')
 

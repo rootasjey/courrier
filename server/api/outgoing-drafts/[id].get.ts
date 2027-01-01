@@ -4,6 +4,7 @@ import { allowedSenders } from '../../utils/sender-identities'
 
 type DraftRow = {
   id: string
+  revision: string
   sender_mailbox_id: string | null
   to_address: string
   cc_address: string
@@ -22,7 +23,7 @@ export default defineEventHandler(async (event) => {
   if (!id) throw createError({ statusCode: 400, statusMessage: 'Brouillon manquant.' })
 
   const draft = await bindings.DB.prepare(`
-    SELECT id, sender_mailbox_id, to_address, cc_address, bcc_address, subject, content_json, status, updated_at
+    SELECT id, coalesce(revision, id) AS revision, sender_mailbox_id, to_address, cc_address, bcc_address, subject, content_json, status, updated_at
     FROM outgoing_drafts WHERE id = ? AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
   `).bind(id, user.activeWorkspaceId).first<DraftRow>()
   if (!draft) throw createError({ statusCode: 404, statusMessage: 'Ce brouillon est introuvable.' })
@@ -38,6 +39,7 @@ export default defineEventHandler(async (event) => {
   try { content = JSON.parse(draft.content_json) } catch { content = { type: 'doc', content: [{ type: 'paragraph' }] } }
   return {
     id: draft.id,
+    revision: draft.revision,
     senderId: sender?.id ?? null,
     to: draft.to_address,
     cc: draft.cc_address,

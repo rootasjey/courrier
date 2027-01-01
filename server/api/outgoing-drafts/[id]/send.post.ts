@@ -138,12 +138,24 @@ export default defineEventHandler(async (event) => {
     if (!hasAttachments) throw createError({ statusCode: 400, statusMessage: 'Écris un message ou ajoute une pièce jointe avant de l’envoyer.' })
   }
 
+  // Compare the exact set shown in the confirmation, not a second snapshot
+  // fetched after the user clicked. Upload and removal both require 'draft'.
+  const ids = selection?.attachmentIds
+  if (!Array.isArray(ids) || ids.length > 32 || new Set(ids).size !== ids.length
+    || ids.some(value => typeof value !== 'string' || !value || value.length > 256)) {
+    throw createError({ statusCode: 409, statusMessage: 'Vérifie les pièces jointes avant de confirmer.' })
+  }
   const claim = await bindings.DB.prepare(`
     UPDATE outgoing_drafts SET status = 'sending', updated_at = ?
-    WHERE id = ? AND sender_mailbox_id = ? AND status = 'draft' AND updated_at = ?
+    WHERE id = ? AND sender_mailbox_id = ? AND status = 'draft' AND coalesce(revision, id) = ?
+      AND (SELECT COUNT(*) FROM outgoing_draft_attachments WHERE draft_id = outgoing_drafts.id) = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM outgoing_draft_attachments a WHERE a.draft_id = outgoing_drafts.id
+          AND a.id NOT IN (SELECT value FROM json_each(?))
+      )
       AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
-  `).bind(new Date().toISOString(), id, senderMailboxId, sender.updatedAt, user.activeWorkspaceId).run()
-  if (!claim.meta.changes) throw createError({ statusCode: 409, statusMessage: 'Le brouillon a changé ou est en cours d’envoi. Recharge-le avant de confirmer.' })
+  `).bind(new Date().toISOString(), id, senderMailboxId, sender.revision, ids.length, JSON.stringify(ids), user.activeWorkspaceId).run()
+  if (!claim.meta.changes) throw createError({ statusCode: 409, statusMessage: 'Le brouillon ou ses pièces jointes ont changé. Recharge-le avant de confirmer.' })
 
   draft = await bindings.DB.prepare(`
     SELECT id, to_address, cc_address, bcc_address, subject, html_body, text_body, status FROM outgoing_drafts

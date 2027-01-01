@@ -57,12 +57,12 @@ test('une réponse envoyée depuis une autre identité ne modifie que la copie s
       UPDATE messages SET folder = 'Imbox', is_reply_later = 1;
       CREATE TABLE drafts AS
         SELECT id AS reply_to_message_id, 'draft' AS id, mailbox_domain, sender_address AS to_address,
-          subject, text_body, 'draft' AS status, 'v1' AS updated_at, 'mailbox-test' AS sender_mailbox_id FROM messages WHERE envelope_to = '${secondary}';
+          subject, text_body, 'draft' AS status, 'v1' AS updated_at, 'v1' AS revision, 'mailbox-test' AS sender_mailbox_id FROM messages WHERE envelope_to = '${secondary}';
     `)
     sqlite.prepare('UPDATE messages SET is_set_aside = 1 WHERE id = ?').run(source.id)
 
     const result = await send({
-      body: { senderId: 'mailbox-test', senderAddress: primary, updatedAt: 'v1' },
+      body: { senderId: 'mailbox-test', senderAddress: primary, revision: 'v1' },
       params: { id: source.id }, context: { accountUser: user, cloudflare: { env } },
     } as never)
     assert.equal(sent.length, 1)

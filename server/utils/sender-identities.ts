@@ -88,16 +88,21 @@ export function assertProviderReceipt(result: { messageId: string }) {
   }
 }
 
-export type SenderConfirmation = { senderId?: unknown, senderAddress?: unknown, updatedAt?: unknown }
+export type SenderConfirmation = {
+  senderId?: unknown
+  senderAddress?: unknown
+  revision?: unknown
+  attachmentIds?: unknown
+}
 
 export async function confirmedSender(env: MailStorageBindings, user: AccountUser, body: SenderConfirmation | undefined, domain?: string) {
   if (!body || typeof body.senderId !== 'string' || typeof body.senderAddress !== 'string'
-    || typeof body.updatedAt !== 'string' || !body.updatedAt) {
+    || typeof body.revision !== 'string' || !body.revision) {
     throw createError({ statusCode: 409, statusMessage: 'Vérifie le brouillon et confirme son expéditeur.' })
   }
   const sender = await requireSender(env, user, body.senderId, domain)
   if (sender.address !== body.senderAddress) {
     throw createError({ statusCode: 409, statusMessage: 'L’adresse d’envoi a changé. Recharge le brouillon.' })
   }
-  return { ...sender, updatedAt: body.updatedAt }
+  return { ...sender, revision: body.revision }
 }

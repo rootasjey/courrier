@@ -54,7 +54,7 @@ export async function runMailboxScopeChecks(context) {
     const create = await request('/api/outgoing-drafts', { method: 'POST', cookie, body: { subject: 'Test' } })
     assert.equal(create.data.senderId, 'mailbox-sender')
     const draftUrl = '/api/outgoing-drafts/' + create.data.id
-    const body = { subject: 'Test', to: '', content: { type: 'doc', content: [] }, senderId: 'mailbox-a1' }
+    const body = { expectedRevision: create.data.revision, subject: 'Test', to: '', content: { type: 'doc', content: [] }, senderId: 'mailbox-a1' }
     assert.equal((await request(draftUrl, { method: 'PATCH', cookie, body })).response.status, 200)
     assert.equal((await request(draftUrl, { cookie })).data.senderId, 'mailbox-a1')
     for (const senderId of ['mailbox-b1', 'mailbox-a2', 'courrier-test@verbatims.cc']) {
@@ -63,6 +63,25 @@ export async function runMailboxScopeChecks(context) {
       assert.equal((await request('/api/messages/message-a1/draft', { method: 'PUT', cookie, body: { textBody: 'Test', senderId } })).response.status, 403)
     }
     await request(draftUrl, { method: 'DELETE', cookie })
+  })
+
+  await check('simultaneous reply saves cannot take another editor’s revision or overwrite a newer draft', async () => {
+    const cookie = state.memberCookie
+    const route = '/api/messages/message-a1/draft'
+    const save = (textBody, expectedRevision = null) => request(route, {
+      method: 'PUT', cookie, body: { textBody, senderId: 'mailbox-a1', expectedRevision },
+    })
+    const initial = await save('Version 1')
+    assert.equal(initial.response.status, 200, JSON.stringify(initial.data))
+    const [left, right] = await Promise.all([save('A', initial.data.revision), save('B', initial.data.revision)])
+    assert.deepEqual([left.response.status, right.response.status].sort(), [200, 409])
+    const winner = left.response.status === 200 ? left : right
+    assert.notEqual(winner.data.revision, initial.data.revision)
+    assert.equal(winner.data.textBody, winner === left ? 'A' : 'B')
+    const latest = (await request(route, { cookie })).data
+    assert.equal(latest.revision, winner.data.revision)
+    assert.equal(latest.textBody, winner.data.textBody)
+    assert.equal((await save('Unexpected new insert')).response.status, 409)
   })
 
   await check('mail export contains only messages from explicitly granted mailboxes', async () => {
@@ -123,7 +142,7 @@ export async function runMailboxScopeChecks(context) {
 
     const deniedSend = await request('/api/outgoing-drafts/draft-a1/send', {
       method: 'POST', cookie: state.memberCookie,
-      body: { senderId: 'mailbox-a2', senderAddress: 'hidden@alpha.test', updatedAt: 'v1' },
+      body: { senderId: 'mailbox-a2', senderAddress: 'hidden@alpha.test', revision: 'v1', attachmentIds: [] },
     })
     assert.equal(deniedSend.response.status, 403)
 

@@ -120,9 +120,9 @@ export default defineEventHandler(async (event) => {
   const claim = await bindings.DB.prepare(`
     UPDATE drafts SET status = 'sending', updated_at = ?
     WHERE id = ? AND mailbox_domain = ? AND status = 'draft'
-      AND sender_mailbox_id = ? AND updated_at = ?
+      AND sender_mailbox_id = ? AND coalesce(revision, id) = ?
       AND ${workspaceReplyDraftScope('drafts', user.id)}
-  `).bind(new Date().toISOString(), row.draft_id, row.mailbox_domain, sender.id, sender.updatedAt, user.activeWorkspaceId).run()
+  `).bind(new Date().toISOString(), row.draft_id, row.mailbox_domain, sender.id, sender.revision, user.activeWorkspaceId).run()
   if (!claim.meta.changes) {
     throw createError({ statusCode: 409, statusMessage: 'Le brouillon a changé ou est en cours d’envoi. Recharge-le avant de confirmer.' })
   }
