@@ -9,7 +9,7 @@ type SenderRow = SenderIdentity & {
 }
 
 // A separate service binding is required for person-to-person correspondence.
-// EMAIL remains restricted to technical mail and the original pilot identity.
+// EMAIL is restricted to the original pilot. ACCOUNT_EMAIL is not a mailbox.
 function transportFor(env: MailStorageBindings, workspaceId: string, row: SenderRow) {
   if (row.transport === 'pilot' && workspaceId === 'legacy-courrier-workspace'
     && row.address === 'courrier-test@verbatims.cc') return env.EMAIL

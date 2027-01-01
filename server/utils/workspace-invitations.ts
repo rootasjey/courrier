@@ -1,4 +1,5 @@
 import type { H3Event } from 'h3'
+import { requireAccountEmail } from './account-email'
 import { getAccountDb, type AccountIdentity } from './account-auth'
 
 export const INVITATION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/
@@ -37,23 +38,27 @@ export function escapeInvitationHtml(value: string) {
 
 const invitationCopy = {
   fr: {
-    roleNames: { admin: 'administrateur·rice d’espace', member: 'membre', viewer: 'membre en lecture seule' },
+    roleDescriptions: {
+      admin: 'avec les droits d’administration',
+      member: 'comme membre',
+      viewer: 'en lecture seule',
+    },
     subject: (workspace: string) => `Invitation à rejoindre ${workspace} sur Courrier`,
     heading: 'Tu es invité·e !',
-    introduction: (workspace: string, role: string) => `Tu as été invité·e à rejoindre l’espace « ${workspace} » sur Courrier en tant que ${role}.`,
+    introduction: (workspace: string, role: string) => `Rejoins l’espace « ${workspace} » sur Courrier ${role}.`,
     invitedAddress: (email: string) => `Adresse invitée : ${email}`,
-    accept: (expires: string) => `Accepte l’invitation avant le ${expires} :`,
-    singleUse: 'Ce lien est personnel et ne peut être utilisé qu’une seule fois.',
-    mailboxAccess: 'L’adhésion à l’espace ne donne pas automatiquement accès aux boîtes mail. Un administrateur doit attribuer ces accès séparément.',
+    accept: (expires: string) => `Ce lien est valable jusqu’au ${expires}.`,
+    singleUse: 'Il est personnel et ne peut être utilisé qu’une seule fois.',
+    mailboxAccess: 'Rejoindre l’espace ne donne pas automatiquement accès aux boîtes mail. Ces accès sont attribués séparément.',
     button: 'Accepter l’invitation',
   },
   en: {
-    roleNames: { admin: 'workspace administrator', member: 'member', viewer: 'read-only member' },
+    roleDescriptions: { admin: 'as a workspace administrator', member: 'as a member', viewer: 'as a read-only member' },
     subject: (workspace: string) => `Invitation to join ${workspace} on Courrier`,
     heading: 'You’re invited!',
-    introduction: (workspace: string, role: string) => `You’ve been invited to join the “${workspace}” workspace in Courrier as a ${role}.`,
+    introduction: (workspace: string, role: string) => `You’ve been invited to join the “${workspace}” workspace in Courrier ${role}.`,
     invitedAddress: (email: string) => `Invited address: ${email}`,
-    accept: (expires: string) => `Accept this invitation by ${expires}:`,
+    accept: (expires: string) => `Accept this invitation by ${expires}.`,
     singleUse: 'This personal link can only be used once.',
     mailboxAccess: 'Joining the workspace does not automatically grant access to its mailboxes. An administrator must assign that access separately.',
     button: 'Accept invitation',
@@ -69,8 +74,7 @@ export async function createWorkspaceInvitation(
   options: { requireWorkspaceManager?: boolean } = {},
 ) {
   const db = getAccountDb(event)
-  const bindings = (event.context.cloudflare as { env?: { EMAIL?: SendEmail } } | undefined)?.env
-  if (!bindings?.EMAIL) throw createError({ statusCode: 503, statusMessage: 'L’envoi des invitations est indisponible.' })
+  const sendAccountEmail = requireAccountEmail(event, 'L’envoi des invitations est indisponible.')
 
   const workspace = await db.prepare(`
     SELECT id, name FROM workspaces WHERE id = ? AND status = 'active' LIMIT 1
@@ -174,17 +178,16 @@ export async function createWorkspaceInvitation(
   const safeUrl = escapeInvitationHtml(invitationUrl)
   const locale = getCookie(event, 'courrier-locale') === 'en' ? 'en' : 'fr'
   const copy = invitationCopy[locale]
-  const roleName = copy.roleNames[role]
+  const roleDescription = copy.roleDescriptions[role]
   const expires = new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'fr-FR', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(expiresAt))
   const subjectWorkspace = plainWorkspace.slice(0, 120)
 
   try {
-    await bindings.EMAIL.send({
-      from: { email: 'courrier-test@verbatims.cc', name: 'Courrier' },
+    await sendAccountEmail({
       to: email,
       subject: copy.subject(subjectWorkspace),
-      text: `${copy.introduction(plainWorkspace, roleName)}\n\n${copy.invitedAddress(email)}\n\n${copy.accept(expires)}\n${invitationUrl}\n\n${copy.singleUse} ${copy.mailboxAccess}`,
-      html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#282533;max-width:600px;margin:auto;padding:32px"><p style="color:#6655d8;font-weight:700">Courrier</p><h1>${copy.heading}</h1><p>${copy.introduction(safeWorkspace, roleName)}</p><p>${copy.invitedAddress(safeEmail)}</p><p><a href="${safeUrl}" style="display:inline-block;padding:12px 20px;background:#6655d8;color:#fff;text-decoration:none;border-radius:10px;font-weight:700">${copy.button}</a></p><p>${copy.accept(expires)} ${copy.singleUse}</p><p style="font-size:13px;color:#716c7e">${copy.mailboxAccess}</p></div>`,
+      text: `${copy.introduction(plainWorkspace, roleDescription)}\n\n${copy.invitedAddress(email)}\n\n${copy.button}\n${invitationUrl}\n\n${copy.accept(expires)} ${copy.singleUse}\n\n${copy.mailboxAccess}`,
+      html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#282533;max-width:600px;margin:auto;padding:32px"><p style="color:#6655d8;font-weight:700">Courrier</p><h1>${copy.heading}</h1><p>${copy.introduction(safeWorkspace, roleDescription)}</p><p>${copy.invitedAddress(safeEmail)}</p><p><a href="${safeUrl}" style="display:inline-block;padding:12px 20px;background:#6655d8;color:#fff;text-decoration:none;border-radius:10px;font-weight:700">${copy.button}</a></p><p>${copy.accept(expires)} ${copy.singleUse}</p><p style="font-size:13px;color:#716c7e">${copy.mailboxAccess}</p></div>`,
     })
   } catch (error) {
     const revokedAt = new Date().toISOString()

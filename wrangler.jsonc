@@ -50,6 +50,10 @@
 		{
 			"name": "EMAIL",
 			"allowed_sender_addresses": ["courrier-test@verbatims.cc"]
+		},
+		{
+			"name": "ACCOUNT_EMAIL",
+			"allowed_sender_addresses": ["hello@courrier.day"]
 		}
 	],
 	"previews": {
@@ -79,6 +83,11 @@
 			{
 				"name": "EMAIL",
 				"allowed_sender_addresses": ["courrier-test@verbatims.cc"],
+				"allowed_destination_addresses": ["jc@codingbox.fr"]
+			},
+			{
+				"name": "ACCOUNT_EMAIL",
+				"allowed_sender_addresses": ["hello@courrier.day"],
 				"allowed_destination_addresses": ["jc@codingbox.fr"]
 			}
 		]
