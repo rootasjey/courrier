@@ -1,3 +1,4 @@
+import { canUseLegacyForward } from './legacy-forward-scope.ts'
 import {
   IncomingMailboxUnconfiguredError,
   isBlockedSender,
@@ -48,10 +49,19 @@ function hasDatabaseBinding(value: unknown): value is Pick<MailStorageBindings, 
     && typeof value.DB.prepare === 'function'
 }
 
-function legacyDestination(env: MailStorageBindings) {
-  return typeof env.COURRIER_LEGACY_FORWARD_TO === 'string'
-    ? env.COURRIER_LEGACY_FORWARD_TO.trim()
-    : ''
+async function legacyDestination(env: MailStorageBindings, envelopeTo: string) {
+  if (!hasDatabaseBinding(env) || typeof env.COURRIER_LEGACY_FORWARD_TO !== 'string') return ''
+  const destination = env.COURRIER_LEGACY_FORWARD_TO.trim()
+  if (!destination || destination.toLowerCase() === envelopeTo.trim().toLowerCase()) return ''
+
+  try {
+    return await canUseLegacyForward(env.DB, envelopeTo) ? destination : ''
+  } catch {
+    // A routing lookup failure must never send a copy to an unscoped address.
+    // The usual store path can still receive mail if D1 recovers.
+    console.error('[courrier] Cannot verify the migration workspace. Legacy forwarding disabled for this delivery.')
+    return ''
+  }
 }
 
 function rejectionReason(error: unknown): InboundEmailEventReason {
@@ -94,7 +104,6 @@ export async function handleIncomingEmail(
   env: MailStorageBindings,
   store: StoreEmail = storeIncomingEmail,
 ): Promise<void> {
-  const destination = legacyDestination(env)
   let rawEmail: ArrayBuffer | undefined
   let parsedEmail: ParsedEmail | undefined
 
@@ -126,10 +135,11 @@ export async function handleIncomingEmail(
     }
   }
 
+  const destination = await legacyDestination(env, message.to)
   if (!hasMailStorageBindings(env)) {
     const error = new Error('Cloudflare D1/R2 mail storage bindings are unavailable.')
 
-    if (destination) {
+    if (destination && message.canBeForwarded !== false) {
       try {
         await message.forward(destination)
         await recordInboundEvent(env, message, 'degraded', 'mail_storage_unavailable', parsedEmail)
@@ -157,7 +167,8 @@ export async function handleIncomingEmail(
     )
   } catch (storageError) {
     const reasonCode = rejectionReason(storageError)
-    if (destination) {
+    if (destination && reasonCode !== 'mailbox_unconfigured' && message.canBeForwarded !== false
+      && await legacyDestination(env, message.to) === destination) {
       try {
         await message.forward(destination)
         await recordInboundEvent(env, message, 'degraded', reasonCode, parsedEmail)
@@ -200,17 +211,22 @@ export async function handleIncomingEmail(
   }
 
   if (destination) {
-    if (message.canBeForwarded === false) {
+    // Membership and mailbox status may change while MIME and attachments are stored.
+    const unavailable = message.canBeForwarded === false
+      ? 'Cloudflare marked this email as not forwardable.'
+      : await legacyDestination(env, message.to) !== destination
+        ? 'Legacy forwarding is no longer authorized for this mailbox.'
+        : null
+
+    if (unavailable) {
       if (forwardingClaimToken) {
-        await markLegacyForwardDelivery(
-          env.DB,
-          result.id,
-          forwardingClaimToken,
-          'failed',
-          'Cloudflare marked this email as not forwardable.',
-        )
+        try {
+          await markLegacyForwardDelivery(env.DB, result.id, forwardingClaimToken, 'failed', unavailable)
+        } catch {
+          console.error('[courrier] Stored message; could not record the skipped forward.', result.id)
+        }
       }
-      console.error('[courrier] Cloudflare marked the stored email as not forwardable.', result.id)
+      console.error('[courrier]', unavailable, result.id)
       return
     }
 

@@ -1,3 +1,4 @@
+import { legacyMessageScope } from './legacy-forward-scope.ts'
 import PostalMime, { type Address, type Attachment } from 'postal-mime'
 import { isLinkedToSetAsideThread } from './keep-set-aside-thread.ts'
 import { linkedReplyLaterFolder } from './reply-later-thread.ts'
@@ -78,6 +79,7 @@ export function incomingSenderAddress(parsed: ParsedEmail, envelope: IncomingEnv
 async function claimLegacyForwardDelivery(
   db: D1Database,
   messageId: string,
+  recipientAddress: string,
   destination: string,
   claimedAt: string,
   claimToken: string,
@@ -95,14 +97,11 @@ async function claimLegacyForwardDelivery(
       AND EXISTS (
         SELECT 1
         FROM messages m
-        JOIN mailboxes mb ON lower(mb.address) = lower(trim(
-          CASE WHEN m.is_outgoing = 1 THEN m.envelope_from ELSE m.envelope_to END
-        ))
         WHERE m.id = legacy_forward_deliveries.message_id
-          AND mb.status = 'active' AND mb.archived_at IS NULL
-          AND mb.deletion_started_at IS NULL
+          AND lower(trim(m.envelope_to)) = ?
+          AND ${legacyMessageScope}
       )
-  `).bind(destination, claimedAt, claimToken, messageId, leaseExpiresBefore).run()
+  `).bind(destination, claimedAt, claimToken, messageId, leaseExpiresBefore, recipientAddress).run()
 
   return result.meta.changes === 1
 }
@@ -190,26 +189,7 @@ export async function storeIncomingEmail(
     .bind(messageId)
     .first<{ id: string }>()
 
-  if (existing) {
-    if (!legacyForwardDestination) return { id: existing.id, duplicate: true }
-
-    const claimedAt = new Date().toISOString()
-    const claimToken = crypto.randomUUID()
-    const claimed = await claimLegacyForwardDelivery(
-      bindings.DB,
-      existing.id,
-      legacyForwardDestination,
-      claimedAt,
-      claimToken,
-    )
-
-    return {
-      id: existing.id,
-      duplicate: true,
-      forwardingAttempt: claimed ? 'claimed' as const : 'skipped' as const,
-      ...(claimed ? { forwardingClaimToken: claimToken } : {}),
-    }
-  }
+  if (existing) return storedDelivery(bindings.DB, existing.id, recipientAddress, legacyForwardDestination)
 
   const id = contentHash
   const rawObjectKey = `messages/${id}/original.eml`
@@ -369,13 +349,15 @@ export async function storeIncomingEmail(
       )
       SELECT ?, ?, 'processing', 1, ?, ?, ?
       WHERE EXISTS (
-        SELECT 1 FROM messages WHERE id = ? AND message_id = ?
+        SELECT 1 FROM messages m
+        WHERE m.id = ? AND m.message_id = ?
+          AND lower(trim(m.envelope_to)) = ? AND ${legacyMessageScope}
       )
-    `).bind(id, legacyForwardDestination, forwardingClaimedAt, forwardingClaimToken, forwardingClaimedAt, id, messageId)] : []),
+    `).bind(id, legacyForwardDestination, forwardingClaimedAt, forwardingClaimToken, forwardingClaimedAt, id, messageId, recipientAddress)] : []),
   ]
 
   const results = await bindings.DB.batch(statements)
-  if (results[0]?.meta.changes !== 1) {
+  if (results[0]?.meta?.changes !== 1) {
     const existingMessage = await bindings.DB
       .prepare('SELECT id FROM messages WHERE message_id = ?')
       .bind(messageId)
@@ -393,62 +375,15 @@ export async function storeIncomingEmail(
             console.error('[courrier] Could not remove an R2 object from a duplicate delivery.', { key, error })
           }
         }))
-        if (!legacyForwardDestination) return { id: existingMessage.id, duplicate: true }
-
-        const claimedAt = new Date().toISOString()
-        const claimToken = crypto.randomUUID()
-        const claimed = await claimLegacyForwardDelivery(
-          bindings.DB,
-          existingMessage.id,
-          legacyForwardDestination,
-          claimedAt,
-          claimToken,
-        )
-
-        return {
-          id: existingMessage.id,
-          duplicate: true,
-          forwardingAttempt: claimed ? 'claimed' as const : 'skipped' as const,
-          ...(claimed ? { forwardingClaimToken: claimToken } : {}),
-        }
       }
 
-      // D1's batch result metadata can omit `changes` even when this batch
-      // inserted the message and its forwarding claim. Match our claim token
-      // before treating the row as a concurrent duplicate.
-      if (
-        legacyForwardDestination
-        && forwardingClaimToken
-        && await ownsLegacyForwardClaim(bindings.DB, existingMessage.id, forwardingClaimToken)
-      ) {
-        return {
-          id: existingMessage.id,
-          duplicate: false,
-          forwardingAttempt: 'claimed' as const,
-          forwardingClaimToken,
-        }
-      }
-
-      // Another identical delivery inserted the same content after the first
-      // lookup. Its classification was written by the winning insert.
-      if (!legacyForwardDestination) return { id: existingMessage.id, duplicate: true }
-
-      const claimedAt = new Date().toISOString()
-      const claimToken = crypto.randomUUID()
-      const claimed = await claimLegacyForwardDelivery(
+      return storedDelivery(
         bindings.DB,
         existingMessage.id,
+        recipientAddress,
         legacyForwardDestination,
-        claimedAt,
-        claimToken,
+        existingMessage.id === id ? forwardingClaimToken : null,
       )
-
-      return {
-        id: existingMessage.id,
-        duplicate: true,
-        forwardingAttempt: claimed ? 'claimed' as const : 'skipped' as const,
-        ...(claimed ? { forwardingClaimToken: claimToken } : {}),
-      }
     } else {
       // R2 writes happen before the guarded D1 insert so a mailbox archived
       // during MIME parsing cannot leave orphaned objects behind.
@@ -463,17 +398,47 @@ export async function storeIncomingEmail(
     }
   }
 
-  // This invocation inserted the message and its delivery row in the same
-  // successful D1 batch. Do not gate forwarding on D1's optional changes
-  // metadata, which can differ across result shapes.
-  const forwardingAttempt = legacyForwardDestination && forwardingClaimToken
-    ? 'claimed' as const
-    : undefined
+  if (!legacyForwardDestination || !forwardingClaimToken) return { id, duplicate: false }
 
-  return {
-    id,
-    duplicate: false,
-    ...(forwardingAttempt ? { forwardingAttempt } : {}),
-    ...(forwardingAttempt === 'claimed' && forwardingClaimToken ? { forwardingClaimToken } : {}),
+  // The message can win while the conditional delivery insert is skipped.
+  if (results.at(-1)?.meta?.changes !== 1) {
+    return storedDelivery(bindings.DB, id, recipientAddress, legacyForwardDestination, forwardingClaimToken, true)
   }
+  return { id, duplicate: false, forwardingAttempt: 'claimed', forwardingClaimToken }
+}
+
+// A message is already durable here. A tracking failure must not look like
+// a storage failure to the handler: that could send a second, untracked copy.
+async function storedDelivery(
+  db: D1Database,
+  id: string,
+  recipientAddress: string,
+  destination?: string,
+  batchToken?: string | null,
+  inserted = false,
+): Promise<IncomingEmailStoreResult> {
+  const duplicate = !inserted
+  if (!destination) return { id, duplicate }
+
+  try {
+    if (batchToken && await ownsLegacyForwardClaim(db, id, batchToken)) {
+      return { id, duplicate: false, forwardingAttempt: 'claimed', forwardingClaimToken: batchToken }
+    }
+
+    if (!inserted) {
+      const token = crypto.randomUUID()
+      const claimed = await claimLegacyForwardDelivery(
+        db,
+        id,
+        recipientAddress,
+        destination,
+        new Date().toISOString(),
+        token,
+      )
+      if (claimed) return { id, duplicate, forwardingAttempt: 'claimed', forwardingClaimToken: token }
+    }
+  } catch {
+    console.error('[courrier] Stored message; could not confirm the forwarding claim.', id)
+  }
+  return { id, duplicate, forwardingAttempt: 'skipped' }
 }
