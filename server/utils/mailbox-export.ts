@@ -32,6 +32,7 @@ export type MailboxExportData = {
 }
 
 export function createMailboxExportManifest(data: MailboxExportData, createdAt = new Date()) {
+  const exportedIds = new Set(data.messages.map(message => message.id))
   const attachmentsByMessage = new Map<string, MailboxExportAttachment[]>()
   for (const attachment of data.attachments) {
     const rows = attachmentsByMessage.get(attachment.message_id) || []
@@ -54,6 +55,9 @@ export function createMailboxExportManifest(data: MailboxExportData, createdAt =
     createdAt: createdAt.toISOString(),
     messages: data.messages.map(message => ({
       ...message,
+      // Never disclose a parent outside the set the exporter can read.
+      reply_source_id: typeof message.reply_source_id === 'string' && exportedIds.has(message.reply_source_id)
+        ? message.reply_source_id : null,
       is_read: Boolean(message.is_read),
       is_outgoing: Boolean(message.is_outgoing),
       is_set_aside: Boolean(message.is_set_aside),

@@ -1,4 +1,4 @@
-import { getThreadGrouping, threadDeliveryColumns, messageReferences, type ManualThreadMergeMember, type ThreadableMessage } from './threading.ts'
+import { getThreadGrouping, threadDeliveryColumns, type ManualThreadMergeMember, type ThreadableMessage } from './threading.ts'
 import { workspaceDomainScope, workspaceMessageScope } from './account-auth'
 
 type SetAsideMessage = ThreadableMessage & {
@@ -26,33 +26,6 @@ async function getSetAsideMessages(db: D1Database, workspaceId: string, userId: 
   ])
 
   return { messages: messageResult.results, merges: mergeResult.results }
-}
-
-/** Check whether RFC reply headers point to an Inbox message that is already in Set Aside. */
-export async function isLinkedToSetAsideThread(
-  db: D1Database,
-  mailboxDomain: string,
-  mailboxAddress: string,
-  inReplyTo: string | null,
-  referencesHeader: string | null,
-) {
-  const references = [...new Set([
-    ...messageReferences(inReplyTo),
-    ...messageReferences(referencesHeader),
-  ])]
-  if (!references.length) return false
-
-  const result = await db.prepare(`
-    SELECT 1 AS linked
-    FROM messages
-    WHERE mailbox_domain = ? AND folder = 'Imbox' AND is_set_aside = 1
-      AND trashed_at IS NULL
-      AND lower(trim(envelope_to)) = lower(trim(?))
-      AND coalesce(rfc_message_id, message_id) IN (SELECT value FROM json_each(?))
-    LIMIT 1
-  `).bind(mailboxDomain, mailboxAddress, JSON.stringify(references)).first<{ linked: number }>()
-
-  return Boolean(result)
 }
 
 /** Keep a newly active RFC/manual-merge group in Set Aside when it is already there. */

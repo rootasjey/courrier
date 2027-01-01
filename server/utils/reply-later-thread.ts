@@ -1,4 +1,4 @@
-import { getThreadGrouping, threadDeliveryColumns, messageReferences, type ManualThreadMergeMember, type ThreadableMessage } from './threading.ts'
+import { getThreadGrouping, threadDeliveryColumns, type ManualThreadMergeMember, type ThreadableMessage } from './threading.ts'
 import { workspaceDomainScope, workspaceMessageScope } from './account-auth'
 
 type ReplyLaterMessage = ThreadableMessage & {
@@ -26,34 +26,6 @@ async function getActiveMessages(db: D1Database, workspaceId: string, userId: st
   ])
 
   return { messages: messageResult.results, merges: mergeResult.results }
-}
-
-/** Find the source mailbox of a queued conversation linked by RFC reply headers. */
-export async function linkedReplyLaterFolder(
-  db: D1Database,
-  mailboxDomain: string,
-  mailboxAddress: string,
-  inReplyTo: string | null,
-  referencesHeader: string | null,
-) {
-  const references = [...new Set([
-    ...messageReferences(inReplyTo),
-    ...messageReferences(referencesHeader),
-  ])]
-  if (!references.length) return null
-
-  const result = await db.prepare(`
-    SELECT folder
-    FROM messages
-    WHERE mailbox_domain = ? AND is_reply_later = 1
-      AND trashed_at IS NULL
-      AND lower(trim(envelope_to)) = lower(trim(?))
-      AND coalesce(rfc_message_id, message_id) IN (SELECT value FROM json_each(?))
-    ORDER BY received_at DESC
-    LIMIT 1
-  `).bind(mailboxDomain, mailboxAddress, JSON.stringify(references)).first<{ folder: 'Imbox' | 'The Feed' | 'Paper Trail' }>()
-
-  return result?.folder ?? null
 }
 
 /** Propagate the queue state to every member of an RFC or manually merged thread. */

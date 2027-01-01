@@ -2,21 +2,25 @@
 
 Ce guide décrit comment Courrier conserve les emails, comment en télécharger une copie et ce que permettent les mécanismes de récupération actuels. Il s'adresse aux personnes qui utilisent ou déploient le projet.
 
-> **État du pilote (23 octobre 2026) :** l’export ZIP version 4 et un importeur de restauration sont disponibles dans le dépôt. La version 4 inclut les tags d’espace et leur attribution aux messages, en plus des fiches contact, adresses et notes partagées. Les exercices précédents ont confirmé une restauration manuelle locale et dans des ressources Cloudflare temporaires isolées ; aucune ressource de production n’a été modifiée. L’importeur vérifie et reconstruit une archive vers de nouvelles ressources D1/R2, mais ne remplace pas une base de production, ne restaure pas l’infrastructure Cloudflare et n’est pas encore validé comme procédure de reprise après perte complète du compte.
+> **État du dépôt :** Courrier produit des exports ZIP v5 et accepte les archives v1 à v5. Le format v5 conserve les tags d’espace, les fiches contact, les adresses et les notes partagées introduits dans les versions précédentes. Les exercices précédents ont confirmé une restauration manuelle locale et dans des ressources Cloudflare temporaires isolées ; aucune ressource de production n’a été modifiée. L’importeur vérifie et reconstruit une archive vers de nouvelles ressources D1/R2, mais ne remplace pas une base de production, ne restaure pas l’infrastructure Cloudflare et n’est pas encore validé comme procédure de reprise après perte complète du compte.
 
 ## Livraison par boîte (migration 0043)
 
 Le format v5 conserve une livraison par **adresse d’enveloppe et Message-ID**. L’adresse de destination est unique dans Courrier. Les champs To et Cc du MIME ne déterminent pas la boîte, notamment pour une copie cachée. Sans Message-ID, le substitut basé sur le contenu reste compatible avec les anciennes lignes.
 
-La migration ajoute `rfc_message_id` et un index unique partiel pour les courriers entrants. Elle ne réécrit ni les lignes existantes, ni les objets R2, ni les clés étrangères. Pour une nouvelle livraison entrante :
+La migration ajoute `rfc_message_id` et un index unique partiel pour les courriers entrants. Elle conserve les identifiants existants, les originaux R2 et les pièces jointes. Pour une nouvelle livraison entrante :
 
 - `id` est l’empreinte SHA-256 de la sérialisation JSON de `["courrier-inbound-v1", adresse_normalisée, empreinte_SHA256_du_MIME]`. Le Worker et l’importeur utilisent le même utilitaire.
 - `message_id` reste une clé interne unique et prend la valeur de `id`. Pour répondre par mail, utiliser `coalesce(rfc_message_id, message_id)` : `rfc_message_id` est nul pour les messages historiques et sortants.
 - Deux copies ont des objets, des pièces jointes, des états et des suivis de transfert distincts. Les références aux autres messages d’un fil sont résolues dans la boîte locale. Les fusions manuelles restent explicites.
 
-Les anciennes lignes conservent leur empreinte du MIME seul. L’importeur distingue les deux formes dans une même archive et vérifie aussi la correspondance entre l’identifiant RFC et le MIME des nouvelles livraisons. La migration ne récupère pas les copies jamais enregistrées par le traitement précédent.
+Pour une réponse envoyée depuis Courrier, `reply_source_id` référence la copie sélectionnée, même si l’identité d’envoi est différente. La migration et la restauration des archives antérieures à la v5 renseignent ce lien à partir de l’ancien Message-ID unique dans le même domaine. Si la source est supprimée ou exclue de l’export, le lien devient nul : une autre copie ne la remplace pas.
 
-**Avant toute mise en service** : tester la migration sur une copie isolée puis contrôler les relances, les pièces jointes et une restauration. Appliquer le schéma avant le nouveau Worker et attendre sa validation avant de raccorder un second espace. Après des écritures v5, une ancienne version ne sait pas relire les nouvelles clés. En cas de problème, isoler les flux concernés et corriger le traitement sans supprimer la colonne ni réactiver le relais global.
+Les fusions historiques peuvent désigner un ancêtre jamais reçu. Courrier les rattache à un ancien message qui cite cet ancêtre, dans le même domaine et le même dossier. En cas d’ambiguïté entre plusieurs boîtes, l’importeur refuse la fusion au lieu de choisir une boîte au hasard.
+
+Les anciennes lignes entrantes conservent leur empreinte du MIME seul. L’importeur distingue les deux formes dans une même archive et vérifie aussi la correspondance entre l’identifiant RFC et le MIME des nouvelles livraisons. La migration ne récupère pas les copies jamais enregistrées par le traitement précédent.
+
+**Avant toute mise en service** : tester la migration sur une copie isolée puis contrôler les relances, les pièces jointes et une restauration. Suspendre les écritures pendant la bascule pour éviter de créer des réponses sans lien source. Appliquer le schéma avant le nouveau Worker et attendre sa validation avant de raccorder un second espace. Après des écritures v5, une ancienne version ne sait pas relire les nouvelles clés. En cas de problème, isoler les flux concernés et corriger le traitement sans supprimer les colonnes ni réactiver le relais global.
 
 ## Où sont les données ?
 

@@ -1,8 +1,7 @@
 import { deliveryAddress, deliveryFingerprintInput } from '../../shared/utils/inbound-delivery.ts'
 import { legacyMessageScope } from './legacy-forward-scope.ts'
 import PostalMime, { type Address, type Attachment } from 'postal-mime'
-import { isLinkedToSetAsideThread } from './keep-set-aside-thread.ts'
-import { linkedReplyLaterFolder } from './reply-later-thread.ts'
+import { replyReferenceOrder } from './threading.ts'
 import { extractAttachmentText, isTextExtractableAttachment } from './attachment-text.ts'
 
 export type MailStorageBindings = {
@@ -168,6 +167,30 @@ function findIncomingDelivery(db: D1Database, address: string, rfcMessageId: str
   `).bind(address, rfcMessageId).first<{ id: string }>()
 }
 
+// Match the same nearest parent as getThreadGrouping. For a sent message
+// the local mailbox is the sender. If another mailbox received a copy of
+// the reply, stop there rather than inheriting an older delivery's state.
+async function linkedReplyState(db: D1Database, domain: string, address: string, references: string[]) {
+  return db.prepare(`
+    SELECT folder, is_set_aside, is_reply_later FROM (
+      SELECT folder, is_set_aside, is_reply_later,
+        lower(trim(CASE WHEN is_outgoing = 1 THEN envelope_from ELSE envelope_to END)) AS local_address
+      FROM messages
+      JOIN json_each(?) AS refs ON refs.value = coalesce(rfc_message_id, message_id)
+      WHERE mailbox_domain = ? AND trashed_at IS NULL
+        AND folder IN ('Imbox', 'The Feed', 'Paper Trail')
+        AND (is_outgoing = 1 OR lower(trim(envelope_to)) = ?)
+      ORDER BY refs.key, is_outgoing DESC
+      LIMIT 1
+    )
+    WHERE local_address = ?
+  `).bind(JSON.stringify(references), domain, address, address).first<{
+    folder: 'Imbox' | 'The Feed' | 'Paper Trail'
+    is_set_aside: number
+    is_reply_later: number
+  }>()
+}
+
 export async function storeIncomingEmail(
   rawEmail: ArrayBuffer,
   envelope: IncomingEnvelope,
@@ -207,35 +230,24 @@ export async function storeIncomingEmail(
   const sender = flattenAddresses(parsed.from)[0]
   const senderAddress = incomingSenderAddress(parsed, envelope)
   const mailboxDomain = envelope.to.trim().split('@').at(-1)?.toLocaleLowerCase('en-US') || ''
-  const hasReplyHeaders = Boolean(parsed.inReplyTo || parsed.references)
+  const references = replyReferenceOrder(parsed.inReplyTo || null, parsed.references || null)
   let replyBelongsToSetAsideThread = false
   let replyLinkLookupFailed = false
   let replyLaterFolder: 'Imbox' | 'The Feed' | 'Paper Trail' | null = null
-  let replyLaterLinkLookupFailed = false
-  try {
-    replyBelongsToSetAsideThread = await isLinkedToSetAsideThread(
-      bindings.DB,
-      mailboxDomain,
-      recipientAddress,
-      parsed.inReplyTo || null,
-      parsed.references || null,
-    )
-  } catch (error) {
-    replyLinkLookupFailed = hasReplyHeaders
-    console.error('[courrier] Could not detect whether the incoming reply belongs to a Set Aside conversation.', { id, error })
+
+  if (references.length) {
+    try {
+      const parent = await linkedReplyState(bindings.DB, mailboxDomain, recipientAddress, references)
+      if (parent) {
+        replyBelongsToSetAsideThread = parent.folder === 'Imbox' && Boolean(parent.is_set_aside)
+        if (parent.is_reply_later) replyLaterFolder = parent.folder
+      }
+    } catch (error) {
+      replyLinkLookupFailed = true
+      console.error('[courrier] Could not look up the incoming reply’s thread state.', { id, error })
+    }
   }
-  try {
-    replyLaterFolder = await linkedReplyLaterFolder(
-      bindings.DB,
-      mailboxDomain,
-      recipientAddress,
-      parsed.inReplyTo || null,
-      parsed.references || null,
-    )
-  } catch (error) {
-    replyLaterLinkLookupFailed = hasReplyHeaders
-    console.error('[courrier] Could not detect whether the incoming reply belongs to a Reply Later conversation.', { id, error })
-  }
+
   const sentAt = parsed.date && !Number.isNaN(Date.parse(parsed.date))
     ? new Date(parsed.date).toISOString()
     : null
@@ -325,7 +337,7 @@ export async function storeIncomingEmail(
       parsed.text || '',
       rawObjectKey,
       mailboxDomain,
-      replyLaterFolder ?? (replyBelongsToSetAsideThread || replyLinkLookupFailed || replyLaterLinkLookupFailed ? 'Imbox' : null),
+      replyLaterFolder ?? (replyBelongsToSetAsideThread || replyLinkLookupFailed ? 'Imbox' : null),
       mailboxDomain,
       senderAddress,
       replyBelongsToSetAsideThread ? 1 : 0,

@@ -7,6 +7,7 @@ type MessageRow = {
   id: string
   message_id: string
   rfc_message_id: string | null
+  reply_source_id: string | null
   envelope_from: string
   envelope_to: string
   sender_name: string
@@ -47,8 +48,8 @@ export default defineEventHandler(async (event) => {
 
   const [messageResult, attachmentResult, ruleResult, blockedResult, ruleChangeResult, ruleChangeMessageResult, ruleChangeMergeResult, draftResult, threadMergeResult, threadMergeMemberResult, contactResult, contactAddressResult, contactNoteResult, tagResult, messageTagResult] = await Promise.all([
       bindings.DB.prepare(`
-        SELECT id, message_id, rfc_message_id, envelope_from, envelope_to, sender_name, sender_address,
-          subject, sent_at, received_at, in_reply_to, references_header, raw_object_key,
+      SELECT id, message_id, rfc_message_id, reply_source_id, envelope_from, envelope_to, sender_name, sender_address,
+        subject, sent_at, received_at, in_reply_to, references_header, raw_object_key,
         mailbox_domain, folder, screener_state, is_read, is_set_aside, is_reply_later,
         is_outgoing, trashed_at
       FROM messages

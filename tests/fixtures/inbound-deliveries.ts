@@ -122,6 +122,10 @@ export class ConcurrentD1 {
         }
         return thisD1.sqlite.prepare(sql).get(...statement.values as never[]) as T | undefined ?? null
       },
+      async all<T>() {
+        const results = thisD1.sqlite.prepare(sql).all(...statement.values as never[]) as T[]
+        return { success: true, results, meta: { changes: 0 } }
+      },
       async run() {
         const result = thisD1.sqlite.prepare(sql).run(...statement.values as never[])
         return { success: true, meta: { changes: Number(result.changes) } }

@@ -167,7 +167,7 @@ class TestD1 {
         return statement
       },
       async first<T>() {
-        if (thisD1.failSetAsideLookup && sql.includes('SELECT 1 AS linked')) {
+        if (thisD1.failSetAsideLookup && sql.includes('SELECT folder, is_set_aside, is_reply_later FROM (')) {
           throw new Error('lookup Set Aside indisponible')
         }
         return thisD1.sqlite.prepare(sql).get(...statement.values as never[]) as T | undefined ?? null

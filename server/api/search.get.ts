@@ -1,5 +1,5 @@
 import type { MailStorageBindings } from '../utils/mail-store'
-import { getThreadGrouping, threadDeliveryColumns, type ManualThreadMergeMember } from '../utils/threading'
+import { getThreadGrouping, threadDeliveryColumns, type ManualThreadMergeMember, type ThreadableMessage } from '../utils/threading'
 import { getWorkspaceUserFromContext, workspaceDomainScope, workspaceMessageScope } from '../utils/account-auth'
 
 type SearchMessageRow = {
@@ -15,15 +15,7 @@ type SearchMessageRow = {
   received_at: string
 }
 
-type ThreadRow = {
-  rfc_message_id: string | null
-  thread_mailbox: string
-  id: string
-  message_id: string
-  mailbox_domain: string
-  folder: string
-  in_reply_to: string | null
-  references_header: string | null
+type ThreadRow = ThreadableMessage & {
   sent_at: string | null
   received_at: string
 }

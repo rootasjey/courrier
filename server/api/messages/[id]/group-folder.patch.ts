@@ -2,7 +2,6 @@ import type { MailStorageBindings } from '../../../utils/mail-store'
 import {
   getThreadGrouping,
   threadDeliveryColumns,
-  messageIdFromThreadRoot,
   type ManualThreadMergeMember,
   type ThreadableMessage,
 } from '../../../utils/threading'
@@ -74,15 +73,17 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 409, statusMessage: 'Cette conversation n’est plus réunie dans une seule boîte. Sépare les fils avant de les déplacer.' })
   }
 
-  const originalRootMessageIds = new Set([...originalRoots].map(messageIdFromThreadRoot))
-  const mergeMembers = mergeResult.results.filter(member => mergeIds.has(member.merge_id))
+  // A stored merge anchor may no longer be the representative after a
+  // sibling arrives. It must still be a real message in this exact group.
+  const groupDeliveryKeys = new Set(groupMessages.map(message => message.message_id))
+  const mergeMembers = grouping.resolvedMergeMembers.filter(member => mergeIds.has(member.merge_id))
   const originalRfcThreads = new Set(groupMessages
     .map(message => allFolderRfcGrouping.get(message.id))
     .filter((root): root is string => Boolean(root)))
   const groupScopeIsIntact = mergeMembers.length > 0
     && mergeMembers.every(member => member.mailbox_domain === selected.mailbox_domain
       && member.folder === selected.folder
-      && originalRootMessageIds.has(member.root_message_id))
+      && groupDeliveryKeys.has(member.root_message_id))
   const originalMessagesAreTogether = !messages.some(message => message.mailbox_domain === selected.mailbox_domain
     && message.folder !== selected.folder
     && originalRfcThreads.has(allFolderRfcGrouping.get(message.id) ?? ''))

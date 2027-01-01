@@ -87,9 +87,19 @@ test('la migration conserve les anciennes lignes, leur index de recherche et les
       VALUES ('old', ?, 'sender@example.net', ?, 'historique', datetime('now'), 'old.eml')
     `).run(rfcId, first)
     sqlite.exec("INSERT INTO attachments (id, message_id, filename, mime_type, size_bytes, object_key) VALUES ('old-0','old','test','text/plain',1,'old-0.txt')")
-    const before = sqlite.prepare('SELECT rowid, * FROM messages').get()
+    sqlite.prepare(`
+      INSERT INTO messages (id, message_id, envelope_from, envelope_to, received_at, raw_object_key,
+        mailbox_domain, is_outgoing, in_reply_to)
+      VALUES ('sent', '<sent@example.org>', ?, 'sender@example.net', datetime('now'), 'sent.eml',
+        'verbatims.cc', 1, ?)
+    `).run(second, rfcId)
+    sqlite.exec("UPDATE messages SET mailbox_domain = 'verbatims.cc' WHERE id = 'old'")
+    const before = sqlite.prepare("SELECT rowid, * FROM messages WHERE id = 'old'").get()
     sqlite.exec(migration)
-    assert.deepEqual({ ...sqlite.prepare('SELECT rowid, * FROM messages').get() }, { ...before, rfc_message_id: null })
+    const after = sqlite.prepare("SELECT rowid, * FROM messages WHERE id = 'old'").get()
+    assert.deepEqual({ ...after }, { ...before, rfc_message_id: null, reply_source_id: null })
+    const sent = sqlite.prepare("SELECT reply_source_id FROM messages WHERE id = 'sent'")
+    assert.equal(sent.get()?.reply_source_id, 'old')
     assert.equal(sqlite.prepare("SELECT count(*) AS n FROM messages_search WHERE messages_search MATCH 'historique'").get()?.n, 1)
     assert.equal(sqlite.prepare("SELECT message_id FROM attachments WHERE id='old-0'").get()?.message_id, 'old')
     assert.deepEqual(sqlite.prepare('PRAGMA foreign_key_check').all(), [])
@@ -100,6 +110,9 @@ test('la migration conserve les anciennes lignes, leur index de recherche et les
     `)
     assert.throws(() => insert.run('new', 'new', rfcId, first.toUpperCase()), /UNIQUE/)
     assert.equal(insert.run('new', 'new', rfcId, second).changes, 1)
+    sqlite.exec("DELETE FROM messages WHERE id = 'old'")
+    assert.equal(sent.get()?.reply_source_id, null)
+    assert.equal(sqlite.prepare("SELECT count(*) AS n FROM messages WHERE id = 'new'").get()?.n, 1)
   } finally {
     sqlite.close()
   }
@@ -157,7 +170,7 @@ test('les réponses et les changements de statut suivent uniquement leur boîte'
     assert.equal(threadIds.get(b.id), threadIds.get(bReply.id))
     const outgoing = {
       ...rows[0]!, id: 'out', message_id: '<out@example.org>', rfc_message_id: null,
-      in_reply_to: rfcId, thread_mailbox: first,
+      in_reply_to: rfcId, thread_mailbox: first, is_outgoing: 1, reply_source_id: a.id,
     }
     const sent = getThreadGrouping([outgoing, ...rows]).threadIds
     assert.equal(sent.get(a.id), sent.get('out'))
