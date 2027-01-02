@@ -8,7 +8,7 @@ export default defineEventHandler(async (event) => {
   await requireFreshWorkspaceMfa(event, user.id)
   const env = event.context.cloudflare?.env as MailStorageBindings
   if (ownerPolicyConfigured(env)) {
-    throw createError({ statusCode: 409, statusMessage: 'Adresse principale inchangée pendant le test de livraison.' })
+    throw createError({ statusCode: 409, statusMessage: 'Adresse principale non modifiable dans cet espace.' })
   }
 
   const body = await readBody<{ senderId?: unknown }>(event)
