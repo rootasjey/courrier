@@ -9,7 +9,10 @@ export type MailStorageBindings = {
   EMAIL?: SendEmail
   CORRESPONDENCE?: Pick<SendEmail, 'send'>
   CORRESPONDENCE_TEST?: Pick<SendEmail, 'send'>
+  CORRESPONDENCE_EXTERNAL?: Pick<SendEmail, 'send'>
   COURRIER_DELIVERY_TEST_OWNER_ID?: string
+  COURRIER_EXTERNAL_RECIPIENTS?: string
+  COURRIER_ENVIRONMENT?: string
   MAIL_OUTBOX?: Queue<{ jobId: string }>
   COURRIER_LEGACY_FORWARD_TO?: string
 }

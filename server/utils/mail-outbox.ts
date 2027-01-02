@@ -4,6 +4,21 @@ import type { MailStorageBindings } from './mail-store'
 export const undoMs = 10_000
 type Kind = 'reply' | 'message'
 
+export type ReservedSender = {
+  id: string
+  address: string
+  revision: string
+  recipientsHash: string
+}
+
+// Pin each field separately, including blind copies, without retaining any
+// recipient addresses in the outbox once the draft has been sent.
+export async function recipientsHash(row: { to_address: string, cc_address?: string, bcc_address?: string }) {
+  const fields = JSON.stringify([row.to_address, row.cc_address ?? '', row.bcc_address ?? ''])
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fields))
+  return btoa(String.fromCharCode(...new Uint8Array(digest)))
+}
+
 export type MailJob = {
   id: string
   workspace_id: string
@@ -13,6 +28,7 @@ export type MailJob = {
   target_id: string
   sender_id: string
   sender_address: string
+  recipients_hash: string
   due_at: number
   state: 'pending' | 'dispatching' | 'cancelled' | 'sent' | 'failed' | 'uncertain'
   result: string | null
@@ -22,7 +38,7 @@ type Reservation = {
   kind: Kind
   draftId: string
   targetId: string
-  sender: { id: string, address: string, revision: string }
+  sender: ReservedSender
   delayed?: boolean
   claim: (revision: string) => D1PreparedStatement
 }
@@ -49,10 +65,11 @@ export async function reserveSend(env: MailStorageBindings, user: AccountUser, r
   const result = await env.DB.batch([
     claim(id),
     env.DB.prepare(`
-      INSERT INTO mail_outbox (id,workspace_id,user_id,kind,draft_id,target_id,sender_id,sender_address,due_at,state)
-      SELECT ?,?,?,?,?,?,?,?,?,'pending' FROM ${tableFor(kind)}
+      INSERT INTO mail_outbox (id,workspace_id,user_id,kind,draft_id,target_id,sender_id,sender_address,recipients_hash,due_at,state)
+      SELECT ?,?,?,?,?,?,?,?,?,?,'pending' FROM ${tableFor(kind)}
       WHERE id=? AND revision=? AND status='sending'
-    `).bind(id, user.activeWorkspaceId, user.id, kind, draftId, targetId, sender.id, sender.address, dueAt, draftId, id),
+    `).bind(id, user.activeWorkspaceId, user.id, kind, draftId, targetId,
+      sender.id, sender.address, sender.recipientsHash, dueAt, draftId, id),
   ])
   if (!result[1]?.meta.changes) throw conflict()
 

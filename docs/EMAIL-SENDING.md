@@ -25,7 +25,7 @@ Lancer `npm run dev:mail-local` et ouvrir l’adresse locale affichée avec le c
 4. Pour tester la fermeture de l’onglet, cliquer à nouveau sur **Envoyer**. Attendre l’apparition du décompte, puis fermer l’onglet en laissant le serveur de simulation tourner. L’envoi simulé part au plus tôt à l’expiration du délai. Fermer ou recharger la page ne constitue pas une annulation et ne réaffiche pas le bouton.
 5. Pour un nouveau message, utiliser `contact@example.test` : la boîte principale de l’espace est déjà sélectionnée. L’autre espace ne dispose d’aucun expéditeur.
 
-Le script génère sa propre configuration Wrangler dans un répertoire temporaire, avec D1, R2 et une file locale. Pour les e-mails, seul le binding `CORRESPONDENCE` est présent : il utilise [la simulation locale de Cloudflare](https://developers.cloudflare.com/email-service/observability/local-development/sending/) avec `--local`, `remote: false`, un expéditeur et un destinataire fictif autorisé. Aucun envoi réseau, changement DNS ou accès aux boîtes réelles n’est nécessaire. Ctrl+C efface les données de la simulation.
+Par défaut, le script génère sa propre configuration Wrangler dans un répertoire temporaire, avec D1, R2 et une file locale. Pour les e-mails, seul le binding `CORRESPONDENCE` est présent : il utilise [la simulation locale de Cloudflare](https://developers.cloudflare.com/email-service/observability/local-development/sending/) avec `--local`, `remote: false`, un expéditeur et un destinataire fictif autorisé. Aucun envoi réseau, changement DNS ou accès aux boîtes réelles n’est nécessaire. Ctrl+C efface les données de la simulation.
 
 Le simulateur seul configure `MAIL_OUTBOX` et crée la table temporaire de `scripts/lib/local-outbox.sql`. Le serveur réserve la révision du brouillon et confie uniquement un identifiant à la file. Seul l’auteur dans son espace peut annuler avant l’échéance. Le consommateur vérifie à nouveau les droits et n’expédie qu’une fois, même si la file rejoue l’événement. Une acceptation incertaine exige une vérification manuelle. Sans ce binding, l’interface garde la confirmation existante et le serveur refuse une demande différée plutôt que d’envoyer immédiatement. Ce prototype ne modifie ni les invitations ni la configuration de production.
 
@@ -83,8 +83,39 @@ Le déploiement ne crée aucune autorisation. La preview n’a pas ce binding.
    des choix et du défaut précédents. Les lignes D1 ne suffisent pas à réactiver le test.
    Avant de retirer ces lignes, contrôler leurs identifiants, leur provenance et leur usage.
 
-L’ouverture à d’autres destinataires nécessite une décision et un déploiement séparés :
-conserver la liste d’expéditeurs et les contrôles D1. Le test ne valide pas les usages non transactionnels.
+### Destinataires externes pour les deux adresses du propriétaire
+
+**Le déploiement seul ne change pas le test.** Le binding séparé `CORRESPONDENCE_EXTERNAL`
+limite les expéditeurs aux deux mêmes adresses, mais ne fixe aucune liste de destinataires.
+Il n’est pas disponible en preview. L’application vérifie que le compte désigné par
+`COURRIER_DELIVERY_TEST_OWNER_ID` reste propriétaire des deux espaces et garde l’accès exclusif
+aux deux boîtes. Seule l’adresse de l’espace courant est proposée. Ce mode n’ouvre pas l’envoi
+aux autres membres ni aux autres boîtes.
+Il ne modifie ni les notifications de compte ni les transferts automatiques.
+
+**Essayer sans rien transmettre :**
+
+- `npm run dev:mail-local -- --external` crée deux copies locales des boîtes et un compte fictif.
+  Dans l’espace Courrier, répondre à `contact@example.test`. Dans « Espace Courrier existant »,
+  écrire à `client@example.test`. N’utiliser que du contenu et des contacts fictifs.
+- `npm run test:mail-local -- --external` vérifie ces deux envois dans l’explorateur local
+  de Wrangler, y compris les copies, le fil et le refus d’un mauvais expéditeur.
+  Cette variante reproduit l’envoi immédiat avec confirmation, sans `MAIL_OUTBOX`.
+  Sans `--external`, le test reste celui de l’annulation de dix secondes.
+
+**Activation ultérieure, après validation séparée :** vérifier les deux expéditeurs, les droits
+et la compatibilité des usages avec les [conditions de Cloudflare](https://developers.cloudflare.com/email-service/reference/faq/).
+Conserver le secret propriétaire actuel. Définir uniquement sur le Worker visé le secret
+`COURRIER_EXTERNAL_RECIPIENTS` à la valeur exacte `enabled`. Une valeur différente, même vide,
+ou l’absence de l’identité ou du transport requis bloque l’envoi. Sans ce nouveau secret,
+la restriction entre les deux adresses reste en vigueur. Pour la rétablir, supprimer uniquement
+`COURRIER_EXTERNAL_RECIPIENTS` et vérifier la présence du binding de test et du secret propriétaire.
+Ne pas retirer les deux secrets : cela remettrait en service le pilote historique.
+
+Les limites sur le format et le nombre de destinataires restent en vigueur. Courrier compare
+les champs À, Cc et Cci avant et après le verrouillage du brouillon. Une modification inattendue
+annule la confirmation et impose de recharger le brouillon. Seule la table temporaire du
+simulateur de file contient la nouvelle empreinte des destinataires. Aucune migration de production.
 
 ## Notifications de compte
 

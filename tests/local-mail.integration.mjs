@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 
 // Called only by scripts/local-mail.mjs with its freshly seeded Wrangler instance.
-export async function checkLocalMail({ base, from, recipient, credentials }) {
+export async function checkLocalMail({ base, from, recipient, credentials, external }) {
   assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/u)
   assert.equal(recipient, 'contact@example.test')
   let cookie = ''
@@ -62,6 +62,41 @@ export async function checkLocalMail({ base, from, recipient, credentials }) {
   assert.equal(reopened.textBody, original.textBody)
   assert.deepEqual(await deliveries(), [])
   console.log('PASS: sender selection, explicit save and workspace isolation')
+
+  if (external) {
+    assert.equal((await request('/api/account/session')).undoSend, false)
+    assert.equal(options.primaryLocked, true)
+    const reply = await request(path + '/send', 'POST', { ...identity, revision: reopened.revision })
+    const thread = await request('/api/messages')
+    assert.equal(thread.find(mail => mail.id === reply.id).threadId, 'test-reception')
+
+    await switchTo('legacy-courrier-workspace')
+    const second = { senderId: 'box-legacy', senderAddress: 'jeremie@corpinot.cc' }
+    assert.deepEqual((await request(choices)).senders, [{ id: second.senderId, address: second.senderAddress }])
+    await request('/api/outgoing-drafts', 'POST', { senderId, to: recipient }, 403)
+    const outgoing = await request('/api/outgoing-drafts', 'POST', {
+      senderId: second.senderId, to: 'client@example.test', cc: 'copy@example.test', bcc: 'private@example.test',
+      subject: 'Test local externe',
+      content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Test' }] }] },
+    })
+    const send = '/api/outgoing-drafts/' + outgoing.id + '/send'
+    const confirmation = { ...second, revision: outgoing.revision, attachmentIds: [] }
+    await request(send, 'POST', { ...confirmation, senderAddress: from }, 409)
+    await request(send, 'POST', confirmation)
+    const sent = await deliveries()
+    assert.equal(sent.length, 2)
+    const answer = sent.find(mail => mail.subject.startsWith('Re:'))
+    assert.equal(answer.from, `"Courrier" <${from}>`)
+    assert.deepEqual(answer.to, [recipient])
+    assert.equal(answer.headers['In-Reply-To'], '<courrier-local@example.test>')
+    const fresh = sent.find(mail => mail.subject === 'Test local externe')
+    assert.equal(fresh.from, `"Courrier" <${second.senderAddress}>`)
+    assert.deepEqual(fresh.to, ['client@example.test'])
+    assert.deepEqual(fresh.cc, ['copy@example.test'])
+    assert.deepEqual(fresh.bcc, ['private@example.test'])
+    console.log('PASS: owner-only external simulation, one reply and one new message with Cc/Bcc')
+    return
+  }
 
   const review = { ...identity, revision: reopened.revision, delayed: true }
   await request(path + '/send', 'POST', { ...review, senderAddress: 'hello@secondary.test' }, 409)

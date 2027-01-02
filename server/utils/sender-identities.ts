@@ -1,12 +1,13 @@
 import type { SenderIdentity, SenderOptions } from '../../shared/utils/sender-identity'
 import type { AccountUser } from './account-auth'
 import type { MailStorageBindings } from './mail-store'
+import { isValidContactAddress } from './contact-access'
 
 type SenderRow = SenderIdentity & {
   domain: string
   transport: 'pilot' | 'correspondence'
   is_primary: number
-  trial?: true
+  ownerMode?: 'pair' | 'external'
 }
 
 // The temporary delivery test is stricter than two independent Cloudflare
@@ -16,16 +17,33 @@ function testRecipient(address: string) {
   if (address === 'jeremie@corpinot.cc') return 'hello@courrier.day'
 }
 
+// A partial configuration must never restore the historical pilot.
+export function ownerPolicyConfigured(env: MailStorageBindings) {
+  return env.COURRIER_DELIVERY_TEST_OWNER_ID !== undefined || env.COURRIER_EXTERNAL_RECIPIENTS !== undefined
+}
+
+// Neither the binding alone nor a client-supplied value can lift the restriction.
+function ownerTransport(env: MailStorageBindings) {
+  if (env.COURRIER_ENVIRONMENT === 'preview') return
+  if (env.COURRIER_EXTERNAL_RECIPIENTS === undefined) {
+    return { mode: 'pair', provider: env.CORRESPONDENCE_TEST } as const
+  }
+  if (env.COURRIER_EXTERNAL_RECIPIENTS === 'enabled') {
+    return { mode: 'external', provider: env.CORRESPONDENCE_EXTERNAL } as const
+  }
+}
+
 // EMAIL is restricted to the original pilot. ACCOUNT_EMAIL is not a mailbox.
 function transportFor(env: MailStorageBindings, workspaceId: string, row: SenderRow) {
-  // An explicit trial replaces the editor's transports, never the account
-  // notification or inbound forwarding bindings. An incomplete setup fails closed.
-  if (env.COURRIER_DELIVERY_TEST_OWNER_ID !== undefined) {
-    return row.transport === 'correspondence' && testRecipient(row.address) ? env.CORRESPONDENCE_TEST : undefined
+  if (ownerPolicyConfigured(env)) {
+    const transport = ownerTransport(env)
+    if (row.transport !== 'correspondence' || !testRecipient(row.address) || row.ownerMode !== transport?.mode) return
+    return transport?.provider
   }
   if (row.transport === 'pilot' && workspaceId === 'legacy-courrier-workspace'
     && row.address === 'courrier-test@verbatims.cc') return env.EMAIL
-  if (!env.CORRESPONDENCE_TEST && row.transport === 'correspondence' && row.address !== 'courrier-test@verbatims.cc') {
+  if (!env.CORRESPONDENCE_TEST && !env.CORRESPONDENCE_EXTERNAL
+    && row.transport === 'correspondence' && row.address !== 'courrier-test@verbatims.cc') {
     return env.CORRESPONDENCE
   }
 }
@@ -52,13 +70,14 @@ export const eligibleSenderScope = `
     AND ms.workspace_id = ? AND g.user_id = ?
 `
 
-async function trialSenders(env: MailStorageBindings, user: AccountUser): Promise<SenderRow[]> {
+async function ownerSenders(env: MailStorageBindings, user: AccountUser): Promise<SenderRow[]> {
   const ownerId = env.COURRIER_DELIVERY_TEST_OWNER_ID
-  if (!ownerId || ownerId !== user.id || typeof env.CORRESPONDENCE_TEST?.send !== 'function') return []
+  const delivery = ownerTransport(env)
+  if (!ownerId || ownerId !== user.id || typeof delivery?.provider?.send !== 'function') return []
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(ownerId)) return []
 
-  // Check both ends in a single D1 snapshot, even for replies and queued sends.
-  // No read grant to another user may silently turn this into a shared test.
+  // Both modes have the same scope. Check it in one D1 snapshot, even for
+  // replies and queued sends. A new read grant must not confer sending rights.
   const { results } = await env.DB.prepare(`
     SELECT mb.id, lower(mb.address) AS address, lower(wd.domain) AS domain,
       ms.transport, ms.workspace_id, EXISTS (SELECT 1 FROM workspace_primary_senders p
@@ -82,11 +101,11 @@ async function trialSenders(env: MailStorageBindings, user: AccountUser): Promis
   const local = results.find(row => row.workspace_id === user.activeWorkspaceId)
   if (!local) return []
   const { id, address, domain, transport, is_primary } = local
-  return [{ id, address, domain, transport, is_primary, trial: true }]
+  return [{ id, address, domain, transport, is_primary, ownerMode: delivery.mode }]
 }
 
 export async function allowedSenders(env: MailStorageBindings, user: AccountUser) {
-  if (env.COURRIER_DELIVERY_TEST_OWNER_ID !== undefined) return trialSenders(env, user)
+  if (ownerPolicyConfigured(env)) return ownerSenders(env, user)
 
   const { results } = await env.DB.prepare(`
     SELECT mb.id, lower(mb.address) AS address, lower(wd.domain) AS domain, ms.transport,
@@ -108,14 +127,14 @@ export function senderOptions(rows: SenderRow[], reply?: { address: string, doma
   const primaryId = available.find(row => row.is_primary)?.id ?? null
   // New messages and forwards can autosave without promoting a temporary
   // identity to the workspace default. Existing drafts keep their own sender.
-  const trial = available.length === 1 && available[0]?.trial ? available[0] : null
+  const locked = available.length === 1 && available[0]?.ownerMode ? available[0] : null
   return {
     senders: available.map(({ id, address }) => ({ id, address })),
-    ...(trial ? { primaryLocked: true } : {}),
+    ...(locked ? { primaryLocked: true } : {}),
     primaryId,
     suggestedId: reply
       ? available.find(row => row.address === reply.address.trim().toLowerCase())?.id ?? null
-      : trial?.id ?? primaryId,
+      : locked?.id ?? primaryId,
   }
 }
 
@@ -132,7 +151,11 @@ export async function requireSender(
   if (!sender || (domain !== undefined && sender.domain !== domain.toLowerCase())) {
     throw createError({ statusCode: 403, statusMessage: 'Cette adresse d’envoi est indisponible pour cet espace.' })
   }
-  return { ...sender, provider: transportFor(env, user.activeWorkspaceId, sender)! }
+  const provider = transportFor(env, user.activeWorkspaceId, sender)
+  if (typeof provider?.send !== 'function') {
+    throw createError({ statusCode: 403, statusMessage: 'Ce service d’envoi est indisponible.' })
+  }
+  return { ...sender, provider }
 }
 
 export function assertProviderReceipt(result: { messageId: string }) {
@@ -164,8 +187,12 @@ export async function confirmedSender(env: MailStorageBindings, user: AccountUse
   return { ...sender, revision: body.revision }
 }
 
-export function assertTestRecipients(env: MailStorageBindings, sender: SenderRow, recipients: string[]) {
-  if (!env.CORRESPONDENCE_TEST || sender.transport !== 'correspondence') return
+export function assertAllowedRecipients(sender: SenderRow, recipients: string[]) {
+  if (sender.ownerMode === 'external' && (!recipients.length
+    || recipients.some(address => !isValidContactAddress(address) || /[\u0000-\u001f\u007f]/u.test(address)))) {
+    throw createError({ statusCode: 400, statusMessage: 'Vérifie les adresses des destinataires.' })
+  }
+  if (sender.ownerMode !== 'pair') return
 
   const target = testRecipient(sender.address)
   if (!target || !recipients.length || recipients.some(address => address.toLowerCase() !== target)) {
@@ -182,13 +209,13 @@ export async function confirmedDelivery(
   recipients: string[], domain?: string,
 ) {
   const sender = await confirmedSender(env, user, body, domain)
-  assertTestRecipients(env, sender, recipients)
+  assertAllowedRecipients(sender, recipients)
   return sender
 }
 
-export function isDefiniteRefusal(env: MailStorageBindings, sender: SenderRow, code: string) {
+export function isDefiniteRefusal(sender: SenderRow, code: string) {
   if (sender.transport === 'pilot') {
     return !!code && !['E_INTERNAL_SERVER_ERROR', 'E_RATE_LIMIT_EXCEEDED', 'E_DELIVERY_FAILED'].includes(code)
   }
-  return !!env.CORRESPONDENCE_TEST && ['E_RECIPIENT_NOT_ALLOWED', 'E_SENDER_NOT_VERIFIED'].includes(code)
+  return !!sender.ownerMode && ['E_RECIPIENT_NOT_ALLOWED', 'E_SENDER_NOT_VERIFIED'].includes(code)
 }

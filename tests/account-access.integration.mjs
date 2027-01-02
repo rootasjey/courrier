@@ -624,6 +624,13 @@ try {
       allowed_destination_addresses: pair,
       remote: false,
     }])
+    assert.deepEqual(config.send_email.filter(binding => binding.name === 'CORRESPONDENCE_EXTERNAL'), [{
+      name: 'CORRESPONDENCE_EXTERNAL',
+      allowed_sender_addresses: pair,
+      remote: false,
+    }])
+    assert.equal(config.vars?.COURRIER_EXTERNAL_RECIPIENTS, undefined)
+    assert.equal(config.previews.vars?.COURRIER_EXTERNAL_RECIPIENTS, undefined)
     assert.ok(!config.send_email.some(binding => binding.name === 'CORRESPONDENCE'))
     assert.equal(config.vars?.COURRIER_DELIVERY_TEST_OWNER_ID, undefined)
     assert.equal(config.previews.vars?.COURRIER_DELIVERY_TEST_OWNER_ID, undefined)

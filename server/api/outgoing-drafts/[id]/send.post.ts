@@ -1,4 +1,4 @@
-import { reserveSend } from '../../../utils/mail-outbox'
+import { recipientsHash, reserveSend, type ReservedSender } from '../../../utils/mail-outbox'
 import type { AccountUser } from '../../../utils/account-auth'
 import type { MailStorageBindings } from '../../../utils/mail-store'
 import { normalizeDraftRecipients, type OutgoingDraftAttachment } from '../../../utils/outgoing-draft-content'
@@ -7,7 +7,7 @@ import { getWorkspaceUserFromContext, workspaceOutgoingDraftScope } from '../../
 import { extractAttachmentText, isTextExtractableAttachment } from '../../../utils/attachment-text'
 import {
   assertProviderReceipt,
-  assertTestRecipients,
+  assertAllowedRecipients,
   confirmedDelivery,
   confirmedSender,
   isDefiniteRefusal,
@@ -127,7 +127,7 @@ export default defineEventHandler(async (event) => {
   if (!recipients) throw createError({ statusCode: 400, statusMessage: 'Ajoute au moins une adresse valide dans le champ À.' })
   if (!ccRecipients || !bccRecipients) throw createError({ statusCode: 400, statusMessage: 'Vérifie les adresses des champs Cc et Cci.' })
   if (recipients.length + ccRecipients.length + bccRecipients.length > 50) throw createError({ statusCode: 400, statusMessage: 'Un message ne peut pas dépasser 50 destinataires au total.' })
-  assertTestRecipients(bindings, sender, [...recipients, ...ccRecipients, ...bccRecipients])
+  assertAllowedRecipients(sender, [...recipients, ...ccRecipients, ...bccRecipients])
   if (!draft.text_body.trim() && !/<(?:img)\b/i.test(draft.html_body)) {
     const hasAttachments = await bindings.DB.prepare(`
       SELECT 1 AS present FROM outgoing_draft_attachments WHERE draft_id = ?
@@ -148,9 +148,10 @@ export default defineEventHandler(async (event) => {
     || ids.some(value => typeof value !== 'string' || !value || value.length > 256)) {
     throw createError({ statusCode: 409, statusMessage: 'Vérifie les pièces jointes avant de confirmer.' })
   }
+  const reserved = { ...sender, recipientsHash: await recipientsHash(draft) }
   const pending = await reserveSend(bindings, user, {
     kind: 'message', draftId: id, targetId: id,
-    sender, delayed: selection.delayed,
+    sender: reserved, delayed: selection.delayed,
     claim: revision => bindings.DB.prepare(`
       UPDATE outgoing_drafts SET status = 'sending', revision = ?, updated_at = ?
       WHERE id = ? AND sender_mailbox_id = ? AND status = 'draft' AND coalesce(revision, id) = ?
@@ -163,20 +164,20 @@ export default defineEventHandler(async (event) => {
     `).bind(revision, new Date().toISOString(), id, senderMailboxId, sender.revision, ids.length, JSON.stringify(ids), user.activeWorkspaceId),
   })
   if (pending) return pending
-  return deliverMessage(bindings, user, id, sender)
+  return deliverMessage(bindings, user, id, reserved)
 })
 
 export async function deliverMessage(
   bindings: MailStorageBindings, user: AccountUser, id: string,
-  sender: { id: string, address: string, revision: string },
+  sender: ReservedSender,
 ) {
   const selection = { senderId: sender.id, senderAddress: sender.address, revision: sender.revision }
   const { address: fromAddress, id: senderMailboxId } = sender
-  const resetDraft = (updatedAt = new Date().toISOString()) => bindings.DB!.prepare(`
-    UPDATE outgoing_drafts SET status = 'draft', updated_at = ?
-    WHERE id = ? AND sender_mailbox_id = ? AND status = 'sending'
+  const resetDraft = (revision = sender.revision) => bindings.DB!.prepare(`
+    UPDATE outgoing_drafts SET status = 'draft', revision = ?, updated_at = ?
+    WHERE id = ? AND sender_mailbox_id = ? AND status = 'sending' AND revision = ?
       AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
-  `).bind(updatedAt, id, senderMailboxId, user.activeWorkspaceId)
+  `).bind(revision, new Date().toISOString(), id, senderMailboxId, sender.revision, user.activeWorkspaceId)
 
   const draft = await bindings.DB.prepare(`
     SELECT id, to_address, cc_address, bcc_address, subject, html_body, text_body, status FROM outgoing_drafts
@@ -184,6 +185,11 @@ export async function deliverMessage(
       AND ${workspaceOutgoingDraftScope('outgoing_drafts', user.id)}
   `).bind(id, senderMailboxId, sender.revision, user.activeWorkspaceId).first<DraftRow>()
   if (!draft) throw createError({ statusCode: 409, statusMessage: 'Le brouillon a changé pendant la préparation de l’envoi.' })
+  if (await recipientsHash(draft) !== sender.recipientsHash) {
+    // Retrying the old confirmation must not authorize the changed recipients.
+    await resetDraft(crypto.randomUUID()).run()
+    throw createError({ statusCode: 403, statusMessage: 'Les destinataires ont changé. Recharge le brouillon avant de confirmer.' })
+  }
 
   const subject = draft.subject.replace(/[\r\n\u0000-\u001f\u007f]/g, ' ').trim() || '(sans objet)'
   const attachmentRows = await bindings.DB.prepare(`
@@ -291,7 +297,7 @@ export async function deliverMessage(
     assertProviderReceipt(result)
   } catch (error) {
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : ''
-    const refused = isDefiniteRefusal(bindings, current, code)
+    const refused = isDefiniteRefusal(current, code)
     if (refused) {
       await resetDraft().run()
     }

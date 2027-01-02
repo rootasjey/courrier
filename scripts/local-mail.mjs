@@ -11,8 +11,10 @@ import { Scrypt } from '@adonisjs/hash/drivers/scrypt'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const wrangler = path.join(root, 'node_modules/wrangler/bin/wrangler.js')
-const check = process.argv[2] === '--check'
-const from = process.env.COURRIER_LOCAL_FROM || 'jeremie@corpinot.test'
+const check = process.argv.includes('--check')
+const external = process.argv.includes('--external')
+const from = external ? 'hello@courrier.day' : process.env.COURRIER_LOCAL_FROM || 'jeremie@corpinot.test'
+const second = 'jeremie@corpinot.cc'
 const recipient = 'contact@example.test'
 const credentials = { email: 'demo@example.test', password: 'courrier-demo-local' }
 if (!/^[a-z0-9._+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/u.test(from) || from.endsWith('@secondary.test')) {
@@ -43,6 +45,7 @@ async function localPort() {
 }
 
 async function prepare() {
+  const userId = randomUUID()
   // Start from an empty configuration, not the project's production/preview bindings.
   await writeFile(config, JSON.stringify({
     name: 'courrier-simulation',
@@ -56,11 +59,18 @@ async function prepare() {
       migrations_dir: path.join(root, 'migrations'),
     }],
     r2_buckets: [{ binding: 'MAIL_STORE', bucket_name: 'courrier-simulation' }],
-    queues: {
+    vars: external ? {
+      COURRIER_DELIVERY_TEST_OWNER_ID: userId,
+      COURRIER_EXTERNAL_RECIPIENTS: 'enabled',
+    } : undefined,
+    queues: external ? undefined : {
       producers: [{ binding: 'MAIL_OUTBOX', queue: 'courrier-local-outbox' }],
       consumers: [{ queue: 'courrier-local-outbox', max_batch_size: 1, max_batch_timeout: 1 }],
     },
-    send_email: [{
+    send_email: external ? [
+      { name: 'CORRESPONDENCE_TEST', allowed_sender_addresses: [from, second], allowed_destination_addresses: [from, second], remote: false },
+      { name: 'CORRESPONDENCE_EXTERNAL', allowed_sender_addresses: [from, second], remote: false },
+    ] : [{
       name: 'CORRESPONDENCE',
       allowed_sender_addresses: [from],
       allowed_destination_addresses: [recipient],
@@ -70,7 +80,6 @@ async function prepare() {
   const secret = randomBytes(36).toString('hex')
   await writeFile(envFile, `NUXT_SESSION_PASSWORD=${secret}\nNUXT_SESSION_NAME=courrier-local-${randomUUID()}\n`, { mode: 0o600 })
 
-  const userId = randomUUID()
   const hash = await new Hash(new Scrypt({})).make(credentials.password)
   const domain = from.split('@')[1]
   const now = new Date().toISOString()
@@ -94,9 +103,22 @@ async function prepare() {
       ('box-two','demo-two','domain-two','hello@secondary.test','${now}');
     INSERT INTO mailbox_access_grants (workspace_id,mailbox_id,user_id,created_at) VALUES
       ('demo-one','box-one','${userId}','${now}'),('demo-two','box-two','${userId}','${now}');
-    INSERT INTO mailbox_senders (mailbox_id,workspace_id,address,transport)
-      VALUES ('box-one','demo-one','${from}','correspondence');
-    INSERT INTO workspace_primary_senders (workspace_id,mailbox_id) VALUES ('demo-one','box-one');
+    ${external ? `
+      UPDATE workspaces SET name='Courrier' WHERE id='demo-one';
+      INSERT INTO platform_admins (user_id,created_at) VALUES ('${userId}','${now}');
+      INSERT INTO workspace_memberships (id,workspace_id,user_id,role,created_at)
+        VALUES ('other-owner','legacy-courrier-workspace','${userId}','owner','${new Date(Date.now() + 1000).toISOString()}');
+      INSERT INTO workspace_domains (id,workspace_id,domain,verification_status,created_at)
+        VALUES ('legacy-test','legacy-courrier-workspace','corpinot.cc','verified','${now}');
+      INSERT INTO mailboxes (id,workspace_id,domain_id,address,created_at)
+        VALUES ('box-legacy','legacy-courrier-workspace','legacy-test','${second}','${now}');
+      INSERT INTO mailbox_access_grants (workspace_id,mailbox_id,user_id,created_at)
+        VALUES ('legacy-courrier-workspace','box-legacy','${userId}','${now}');
+    ` : `
+      INSERT INTO mailbox_senders (mailbox_id,workspace_id,address,transport)
+        VALUES ('box-one','demo-one','${from}','correspondence');
+      INSERT INTO workspace_primary_senders (workspace_id,mailbox_id) VALUES ('demo-one','box-one');
+    `}
 
     INSERT INTO messages (id,message_id,envelope_from,envelope_to,sender_name,sender_address,
       subject,received_at,text_body,raw_object_key,mailbox_domain,folder,screener_state)
@@ -111,8 +133,8 @@ async function prepare() {
   `)
   for (const command of [
     ['migrations', 'apply', 'DB'],
-    ['execute', 'DB', '--file', path.join(root, 'scripts/lib/local-outbox.sql')],
     ['execute', 'DB', '--file', seed],
+    ['execute', 'DB', '--file', path.join(root, 'scripts/lib', external ? 'provision-correspondence-test.sql' : 'local-outbox.sql')],
   ]) {
     execFileSync(process.execPath, [wrangler, 'd1', ...command, ...local], {
       cwd: folder, env, stdio: ['ignore', 'pipe', 'inherit'],
@@ -145,9 +167,10 @@ try {
   const base = await start()
   if (check) {
     const { checkLocalMail } = await import('../tests/local-mail.integration.mjs')
-    await checkLocalMail({ base, from, recipient, credentials })
+    await checkLocalMail({ base, from, recipient, credentials, external })
   } else {
     console.log(`\nSimulation uniquement : ${base}/login\n${credentials.email} / ${credentials.password}`)
+    if (external) console.log('Mode externe simulé, sans file : utilise uniquement des adresses fictives en .test.')
     console.log(`Destinataire fictif : ${recipient}. Ctrl+C pour arrêter et effacer la simulation.`)
     await new Promise(resolve => {
       process.once('SIGINT', resolve)

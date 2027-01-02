@@ -34,7 +34,9 @@ export async function dispatchOutbox(env: MailStorageBindings, jobId: string) {
       return null
     }
 
-    const sender = { id: job.sender_id, address: job.sender_address, revision: job.id }
+    const sender = {
+      id: job.sender_id, address: job.sender_address, revision: job.id, recipientsHash: job.recipients_hash,
+    }
     const deliver = job.kind === 'reply' ? deliverReply : deliverMessage
     const receipt = await deliver(env, actor, job.target_id, sender)
     const result = JSON.stringify({ id: receipt.id, folder: receipt.folder })

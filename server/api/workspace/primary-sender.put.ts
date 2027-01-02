@@ -1,13 +1,13 @@
 import type { MailStorageBindings } from '../../utils/mail-store'
 import { requireWorkspacePermission } from '../../utils/account-auth'
 import { requireFreshWorkspaceMfa } from '../../utils/workspace-management'
-import { eligibleSenderScope, requireSender } from '../../utils/sender-identities'
+import { eligibleSenderScope, ownerPolicyConfigured, requireSender } from '../../utils/sender-identities'
 
 export default defineEventHandler(async (event) => {
   const user = await requireWorkspacePermission(event, 'workspace.settings.manage')
   await requireFreshWorkspaceMfa(event, user.id)
   const env = event.context.cloudflare?.env as MailStorageBindings
-  if (env.COURRIER_DELIVERY_TEST_OWNER_ID !== undefined) {
+  if (ownerPolicyConfigured(env)) {
     throw createError({ statusCode: 409, statusMessage: 'Adresse principale inchangée pendant le test de livraison.' })
   }
 
