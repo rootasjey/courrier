@@ -153,13 +153,16 @@ export function createSendTracker(deps: Dependencies) {
     const scope = deps.scope.value
     if (!scope) throw new Error('Delayed sending unavailable')
     const origin = deps.currentPath()
+    const startedAt = Date.now()
     const ticket = await deps.enqueue(url, { ...payload, delayed: true }).catch((error) => {
       if (error?.data?.statusMessage) throw error
       throw unknownDelivery()
     })
     if (!ticket.jobId || !Number.isFinite(ticket.dueAt - ticket.serverNow)) throw unknownDelivery()
     if (scope !== deps.scope.value) return
-    const end = Date.now() + Math.max(0, ticket.dueAt - ticket.serverNow)
+    // Anchor the server's remaining duration to the start of the request.
+    // This conservatively counts network time without comparing clock epochs.
+    const end = startedAt + Math.max(0, ticket.dueAt - ticket.serverNow)
     const item = reactive<Notice>({
       ...draft, id: ticket.jobId, end, scope, origin, phase: 'pending', cancelling: false, error: false,
     })

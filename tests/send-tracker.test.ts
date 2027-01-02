@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useMailReply } from '../app/composables/useMailReply.ts'
 import { createSendTracker, type EditorHost } from '../app/utils/send-tracker.ts'
 
 const reply = { kind: 'reply', target: 'm1', subject: 'Reply' } as const
@@ -50,6 +51,85 @@ test('receipt frees the editor immediately; cancellation restores only the targe
   await flush()
   assert.deepEqual(checks, [second.id])
   assert.equal(tracker.visible.value.length, 0)
+})
+
+test('a slow acknowledgement does not extend undo, even with a different server clock', async (t) => {
+  const { tracker, deps, checks } = fixture(t)
+  let revocations = 0
+  deps.enqueue = async () => {
+    t.mock.timers.tick(1200)
+    return { jobId: 'slow', serverNow: 990_000, dueAt: 1_000_000 }
+  }
+  deps.revoke = async () => { revocations++; return { state: 'cancelled' } }
+  await tracker.submit('reply', {}, reply)
+  const notice = tracker.visible.value[0]!
+  assert.equal(notice.end - Date.now(), 8800)
+  t.mock.timers.tick(8800)
+  await tracker.cancel(notice)
+  await flush()
+  assert.equal(revocations, 0)
+  assert.deepEqual(checks, ['slow'])
+})
+
+test('a ticket received after expiry offers no undo and checks the receipt immediately', async (t) => {
+  const { tracker, deps, checks, opened } = fixture(t)
+  const enqueue = deps.enqueue
+  deps.enqueue = async (...args) => {
+    t.mock.timers.tick(11_000)
+    return enqueue(...args)
+  }
+  await tracker.submit('message', {}, message)
+  const notice = tracker.visible.value[0]!
+  assert.ok(notice.end <= Date.now())
+  await tracker.cancel(notice)
+  t.mock.timers.tick(0)
+  await flush()
+  assert.deepEqual(opened, [])
+  assert.deepEqual(checks, [notice.id])
+})
+
+async function openSavedReply(t: TestContext) {
+  const { tracker, deps } = fixture(t)
+  const sender = { id: 'mailbox', address: 'hello@example.test' }
+  const draft = { senderId: sender.id, textBody: 'Keep me', status: 'draft', revision: 'v1' }
+  const choices = { senders: [sender], suggestedId: sender.id }
+  Object.assign(globalThis, { $fetch: async (url: string) => url.endsWith('/draft') ? draft : choices })
+  t.after(() => { Reflect.deleteProperty(globalThis, '$fetch') })
+  const editor = useMailReply({
+    undo: tracker,
+    activeMessage: computed(() => ({ id: reply.target })),
+    canWrite: computed(() => true),
+    translate: key => key,
+    afterSend: async () => {},
+  })
+  await editor.openComposer()
+  return { editor, deps, tracker }
+}
+
+test('a rejected queue reservation can be retried explicitly without retyping the reply', async (t) => {
+  const { editor, deps, tracker } = await openSavedReply(t)
+  const enqueue = deps.enqueue
+  deps.enqueue = async () => { throw { status: 503, data: { statusMessage: 'Queue unavailable' } } }
+  await editor.requestSend()
+  assert.equal(editor.error.value, 'Queue unavailable')
+  assert.equal(editor.composerOpen.value, true)
+  assert.equal(editor.body.value, 'Keep me')
+  assert.equal(tracker.visible.value.length, 0)
+
+  deps.enqueue = enqueue
+  await editor.requestSend()
+  assert.equal(tracker.visible.value.length, 1)
+  assert.equal(editor.composerOpen.value, false)
+})
+
+test('losing the queue response keeps the reply locked and prevents a second submission', async (t) => {
+  const { editor, deps } = await openSavedReply(t)
+  let submissions = 0
+  deps.enqueue = async () => { submissions++; throw new Error('offline') }
+  await editor.requestSend()
+  await editor.requestSend()
+  assert.equal(editor.draftStatus.value, 'sending')
+  assert.equal(submissions, 1)
 })
 
 test('undo cannot replace new writing, including when parking the new draft fails', async (t) => {

@@ -147,7 +147,31 @@ test('delayed request never falls back to immediate delivery, even if queueing f
   await assert.rejects(send(event(draft.id, payload)), { statusCode: 503 })
   assert.equal(sqlite.prepare('SELECT state FROM mail_outbox').get()?.state, 'failed')
   assert.equal((await getDraft(event(draft.id))).status, 'draft')
+  assert.equal((await getDraft(event(draft.id))).revision, draft.revision)
+  const reply = await replyDraft(event('source', { textBody: 'Test', senderId: 'b' }))
+  const confirmation = { delayed: true, senderId: 'b', senderAddress: second, revision: reply.revision }
+  await assert.rejects(sendReply(event('source', confirmation)), { statusCode: 503 })
+
+  // Both editors can retry the same revision without a reload.
+  Object.assign(env, { MAIL_OUTBOX: { async send() {} } })
+  assert.ok('jobId' in await send(event(draft.id, payload)))
+  assert.ok('jobId' in await sendReply(event('source', confirmation)))
   assert.equal(sent.length, 0)
+})
+
+test('trashing a thread during an immediate send leaves the unsent reply retryable', async (t) => {
+  const { event, sqlite, sent } = fixture(t)
+  const draft = await replyDraft(event('source', { textBody: 'Bonjour', senderId: 'b' }))
+  const confirm = () => sendReply(event('source', { senderId: 'b', senderAddress: second, revision: draft.revision }))
+  sqlite.exec(`CREATE TRIGGER trash_on_claim AFTER UPDATE OF status ON drafts WHEN NEW.status='sending'
+    BEGIN UPDATE messages SET trashed_at='now' WHERE id=NEW.reply_to_message_id; END;`)
+  await assert.rejects(confirm(), { statusCode: 409 })
+  assert.equal(sent.length, 0)
+
+  sqlite.exec("DROP TRIGGER trash_on_claim; UPDATE messages SET trashed_at=NULL WHERE id='source'")
+  assert.equal((await getReply(event('source')))?.status, 'draft')
+  await confirm()
+  assert.deepEqual(sent.map(mail => mail.text), ['Bonjour'])
 })
 
 test('new mail uses the workspace primary; explicitly changing it preserves draft visibility and the sent MIME', async (t) => {

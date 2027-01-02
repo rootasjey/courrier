@@ -192,7 +192,10 @@ export function useMailReply(options: {
 
   async function requestSend() {
     if (!options.canWrite.value || !sender.value || !body.value.trim() || sending.value || loading.value) return
-    if (!await saveDraft() || !saved.value || !revision.value || error.value || !composerOpen.value
+    // A rejected reservation leaves the saved draft ready for a manual retry.
+    // A missing receipt instead locks it as 'sending', even if the text is unchanged.
+    if (!await saveDraft() || !saved.value || !revision.value || !composerOpen.value
+      || draftStatus.value !== 'draft' || (error.value && !options.undo?.enabled.value)
       || persistedEdit !== editNumber || !sender.value || !body.value.trim()
       || !options.canWrite.value || options.activeMessage.value?.id !== draftTargetId.value) return
     review = confirmation()

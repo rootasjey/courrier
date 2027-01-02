@@ -125,6 +125,10 @@ export default defineEventHandler(async (event) => {
       UPDATE drafts SET status = 'sending', revision = ?, updated_at = ?
       WHERE id = ? AND mailbox_domain = ? AND status = 'draft'
         AND sender_mailbox_id = ? AND coalesce(revision, id) = ?
+        AND EXISTS (
+          SELECT 1 FROM messages AS source WHERE source.id = drafts.reply_to_message_id
+            AND source.trashed_at IS NULL AND source.folder NOT IN ('Trash', 'Screener')
+        )
         AND ${workspaceReplyDraftScope('drafts', user.id)}
     `).bind(revision, new Date().toISOString(), row.draft_id, row.mailbox_domain, sender.id, sender.revision, user.activeWorkspaceId),
   })
@@ -156,22 +160,25 @@ export async function deliverReply(
     throw createError({ statusCode: 409, statusMessage: 'Le brouillon a changé pendant la préparation de l’envoi.' })
   }
   const row = claimedRow
+  // Only release our own revision on a definite non-delivery. A lost
+  // provider receipt is not a reason to make the reply sendable again.
+  const releaseReply = () => bindings.DB.prepare(`
+    UPDATE drafts SET status = 'draft', updated_at = ?
+    WHERE id = ? AND status = 'sending' AND sender_mailbox_id = ? AND revision = ?
+      AND ${workspaceReplyDraftScope('drafts', user.id)}
+  `).bind(new Date().toISOString(), row.draft_id, sender.id, sender.revision, user.activeWorkspaceId).run()
+
   if (row.trashed_at || ['Trash', 'Screener'].includes(row.folder)) {
+    await releaseReply()
     throw createError({ statusCode: 409, statusMessage: 'Ce message ne peut plus recevoir de réponse.' })
   }
   if (!row.text_body.trim()) {
-    await bindings.DB.prepare(`UPDATE drafts SET status = 'draft', updated_at = ?
-      WHERE id = ? AND mailbox_domain = ? AND status = 'sending'
-        AND ${workspaceReplyDraftScope('drafts', user.id)}`)
-      .bind(new Date().toISOString(), row.draft_id, row.mailbox_domain, user.activeWorkspaceId).run()
+    await releaseReply()
     throw createError({ statusCode: 400, statusMessage: 'Écris un message avant de l’envoyer.' })
   }
 
   const current = await confirmedSender(bindings, user, selection, row.mailbox_domain).catch(async (error) => {
-    await bindings.DB.prepare(`UPDATE drafts SET status = 'draft', updated_at = ?
-      WHERE id = ? AND status = 'sending' AND sender_mailbox_id = ?
-        AND ${workspaceReplyDraftScope('drafts', user.id)}`)
-      .bind(new Date().toISOString(), row.draft_id, sender.id, user.activeWorkspaceId).run()
+    await releaseReply()
     throw error
   })
   const references = threadReferences(row)
@@ -192,11 +199,7 @@ export async function deliverReply(
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : ''
     const refused = current.transport === 'pilot' && code
       && !['E_INTERNAL_SERVER_ERROR', 'E_RATE_LIMIT_EXCEEDED', 'E_DELIVERY_FAILED'].includes(code)
-    if (refused) {
-      await bindings.DB.prepare(`UPDATE drafts SET status = 'draft', updated_at = ? WHERE id = ?
-        AND mailbox_domain = ? AND ${workspaceReplyDraftScope('drafts', user.id)}`)
-        .bind(new Date().toISOString(), row.draft_id, row.mailbox_domain, user.activeWorkspaceId).run()
-    }
+    if (refused) await releaseReply()
     throw createError({
       statusCode: code ? 502 : 503,
       statusMessage: refused

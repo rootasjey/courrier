@@ -59,8 +59,12 @@ export async function reserveSend(env: MailStorageBindings, user: AccountUser, r
   try {
     await env.MAIL_OUTBOX.send({ jobId: id }, { delaySeconds: undoMs / 1000 })
   } catch {
-    // A late queue delivery must not pick up a rolled-back request.
-    await releaseJob(env.DB, { id, kind, draft_id: draftId }, 'failed', 'pending')
+    // The editor never received the ticket. Roll back its revision together
+    // with the reservation, unless the consumer already claimed the job.
+    const released = await releaseJob(env.DB, { id, kind, draft_id: draftId }, 'failed', 'pending', sender.revision)
+    if (!released) {
+      throw createError({ statusCode: 503, statusMessage: 'L’état de cet envoi est incertain. Vérifie les messages envoyés avant de réessayer.' })
+    }
     throw createError({ statusCode: 503, statusMessage: 'La mise en attente a échoué. Vérifie le brouillon avant de réessayer.' })
   }
   return { jobId: id, dueAt, serverNow: Date.now() }
@@ -81,6 +85,7 @@ export async function readOwnJob(env: MailStorageBindings, user: AccountUser, id
 export async function releaseJob(
   db: D1Database, job: Pick<MailJob, 'id' | 'kind' | 'draft_id'>,
   state: 'cancelled' | 'failed', previous: 'pending' | 'dispatching',
+  draftRevision = job.id,
 ) {
   const result = await db.batch([
     db.prepare(`
@@ -88,10 +93,10 @@ export async function releaseJob(
         AND (? != 'cancelled' OR due_at > ?)
     `).bind(state, job.id, previous, state, Date.now()),
     db.prepare(`
-      UPDATE ${tableFor(job.kind)} SET status='draft'
+      UPDATE ${tableFor(job.kind)} SET status='draft', revision=?
       WHERE id=? AND revision=? AND status='sending'
         AND EXISTS (SELECT 1 FROM mail_outbox WHERE id=? AND state=?)
-    `).bind(job.draft_id, job.id, job.id, state),
+    `).bind(draftRevision, job.draft_id, job.id, job.id, state),
   ])
   return Boolean(result[0]?.meta.changes)
 }
