@@ -8,6 +8,7 @@ CREATE TABLE mail_outbox (
   target_id TEXT NOT NULL,
   sender_id TEXT NOT NULL,
   sender_address TEXT NOT NULL,
+  recipients_hash TEXT NOT NULL,
   due_at INTEGER NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('pending','dispatching','cancelled','sent','failed','uncertain')),
   result TEXT

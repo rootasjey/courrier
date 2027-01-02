@@ -60,6 +60,11 @@
 			"allowed_sender_addresses": ["hello@courrier.day", "jeremie@corpinot.cc"],
 			"allowed_destination_addresses": ["hello@courrier.day", "jeremie@corpinot.cc"],
 			"remote": false
+		},
+		{
+			"name": "CORRESPONDENCE_EXTERNAL",
+			"allowed_sender_addresses": ["hello@courrier.day", "jeremie@corpinot.cc"],
+			"remote": false
 		}
 	],
 	"previews": {

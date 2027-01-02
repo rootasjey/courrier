@@ -20,6 +20,7 @@ const setPrimary = (await import('../server/api/workspace/primary-sender.put.ts'
 const send = (await import('../server/api/outgoing-drafts/[id]/send.post.ts')).default
 const replyDraft = (await import('../server/api/messages/[id]/draft.put.ts')).default
 const reply = (await import('../server/api/messages/[id]/send.post.ts')).default
+const { dispatchOutbox } = await import('../server/utils/dispatch-outbox.ts')
 const sql = readFileSync(new URL('../scripts/lib/provision-correspondence-test.sql', import.meta.url), 'utf8')
 const service = 'hello@courrier.day'
 const developer = 'jeremie@corpinot.cc'
@@ -57,12 +58,26 @@ function fixture(t: TestContext) {
   `)
 
   // A local stub is the only permitted delivery target. Never contact Cloudflare.
-  const sent: { from: { email: string }, to: string | string[] }[] = []
+  type Mail = {
+    from: { email: string }
+    to: string | string[]
+    cc?: string[]
+    bcc?: string[]
+    headers?: Record<string, string>
+  }
+  const sent: Mail[] = []
+  const external: Mail[] = []
   const unexpected = { async send() { assert.fail('Unexpected transport') } }
   const env = {
     DB: new ConcurrentD1(true, false, db),
     MAIL_STORE: new MemoryR2(),
     COURRIER_DELIVERY_TEST_OWNER_ID: uid as string | undefined,
+    COURRIER_EXTERNAL_RECIPIENTS: undefined as string | undefined,
+    COURRIER_ENVIRONMENT: undefined as string | undefined,
+    CORRESPONDENCE_EXTERNAL: { async send(mail: Mail) {
+      external.push(mail)
+      return { messageId: '<external-' + external.length + '@example.test>' }
+    } },
     ACCOUNT_EMAIL: unexpected, EMAIL: unexpected, CORRESPONDENCE: unexpected,
     CORRESPONDENCE_TEST: { async send(mail: typeof sent[number]) {
       sent.push(mail)
@@ -72,7 +87,7 @@ function fixture(t: TestContext) {
   function event(id = '', body?: unknown, query?: unknown) {
     return { params: { id }, body, query, context: { accountUser, cloudflare: { env } } } as never
   }
-  return { db, accountUser, sent, env, event }
+  return { db, accountUser, sent, external, env, event }
 }
 
 test('the binding and even both provisioned rows are inert without explicit activation', async t => {
@@ -250,6 +265,8 @@ test('a late Cci change cannot reach the provider, and an uncertain result is no
   assert.equal(sent.length, 0)
 
   db.exec("DROP TRIGGER add_copy; UPDATE outgoing_drafts SET bcc_address=''")
+  await assert.rejects(send(event(draft.id, confirmation)), { statusCode: 409 })
+  confirmation.revision = (await reopen(event(draft.id))).revision
   let attempts = 0
   env.CORRESPONDENCE_TEST.send = async () => {
     attempts++
@@ -275,6 +292,8 @@ test('replies validate the stored target again after claiming and remain editabl
   assert.equal(sent.length, 0)
 
   db.exec(`DROP TRIGGER change_target; UPDATE drafts SET to_address='${developer}'`)
+  await assert.rejects(reply(event('source', confirmation)), { statusCode: 409 })
+  confirmation.revision = String(db.prepare('SELECT revision FROM drafts').get()?.revision)
   const original = env.CORRESPONDENCE_TEST.send
   env.CORRESPONDENCE_TEST.send = async () => { throw Object.assign(new Error(), { code: 'E_RECIPIENT_NOT_ALLOWED' }) }
   await assert.rejects(reply(event('source', confirmation)), { statusCode: 502 })
@@ -282,4 +301,157 @@ test('replies validate the stored target again after claiming and remain editabl
   env.CORRESPONDENCE_TEST.send = original
   await reply(event('source', confirmation))
   assert.deepEqual(sent.map(mail => [mail.from.email, mail.to]), [[service, developer]])
+})
+
+test('only an explicit Worker opt-in permits external recipients, never a request flag or a preview', async t => {
+  const { db, env, accountUser, event, sent, external } = fixture(t)
+  db.exec(sql)
+  const draft = await create(event('', { senderId: 'one', to: outside, content }))
+  const confirmation = {
+    senderId: 'one', senderAddress: service, revision: draft.revision, attachmentIds: [],
+    COURRIER_EXTERNAL_RECIPIENTS: 'enabled', external: true,
+  }
+  await assert.rejects(send(event(draft.id, confirmation)), { statusCode: 403 })
+  for (const setting of ['', 'false', 'true', 'ENABLED']) {
+    env.COURRIER_EXTERNAL_RECIPIENTS = setting
+    assert.deepEqual((await list(event())).senders, [])
+  }
+  env.COURRIER_EXTERNAL_RECIPIENTS = 'enabled'
+  env.COURRIER_ENVIRONMENT = 'preview'
+  assert.deepEqual((await list(event())).senders, [])
+  env.COURRIER_ENVIRONMENT = undefined
+  for (const owner of [undefined, '', crypto.randomUUID()]) {
+    env.COURRIER_DELIVERY_TEST_OWNER_ID = owner
+    await assert.rejects(send(event(draft.id, confirmation)), { statusCode: 403 })
+  }
+  env.COURRIER_DELIVERY_TEST_OWNER_ID = accountUser.id
+  Reflect.deleteProperty(env, 'CORRESPONDENCE_EXTERNAL')
+  assert.deepEqual((await list(event())).senders, [])
+  await assert.rejects(send(event(draft.id, confirmation)), { statusCode: 403 })
+  assert.equal((await reopen(event(draft.id))).status, 'draft')
+  assert.equal(sent.length + external.length, 0)
+})
+
+test('both owner mailboxes can write and reply externally only in their own workspace', async t => {
+  const { db, env, event, accountUser, sent, external } = fixture(t)
+  db.exec(sql)
+  db.exec("INSERT INTO mailbox_senders VALUES ('other','ws','other@courrier.day','correspondence')")
+  env.COURRIER_EXTERNAL_RECIPIENTS = 'enabled'
+  const cc = 'team+copy@example.test'
+  const bcc = 'private@example.test'
+  for (const [ws, senderId, senderAddress, wrong] of [
+    ['ws', 'one', service, 'two'], [legacy, 'two', developer, 'one'],
+  ] as const) {
+    accountUser.activeWorkspaceId = ws
+    assert.deepEqual(await list(event()), {
+      senders: [{ id: senderId, address: senderAddress }], primaryId: null, suggestedId: senderId, primaryLocked: true,
+    })
+    for (const id of [wrong, 'other', pilot.id]) {
+      await assert.rejects(create(event('', { senderId: id, to: outside, content })), { statusCode: 403 })
+    }
+    const draft = await create(event('', { senderId, to: outside, cc, bcc, content }))
+    const confirmation = { senderId, senderAddress, revision: draft.revision, attachmentIds: [] }
+    await assert.rejects(send(event(draft.id, { ...confirmation, senderAddress: 'other@courrier.day' })), { statusCode: 409 })
+    await send(event(draft.id, { ...confirmation, to: 'ignored@example.test' }))
+    const mail = external.at(-1)!
+    assert.equal(mail.from.email, senderAddress)
+    assert.deepEqual(mail.to, [outside])
+    assert.deepEqual(mail.cc, [cc])
+    assert.deepEqual(mail.bcc, [bcc])
+
+    db.prepare('UPDATE messages SET envelope_from=?, sender_address=?, envelope_to=?, mailbox_domain=? WHERE id=?')
+      .run(outside, outside, senderAddress, senderAddress.split('@')[1], 'source')
+    const response = await replyDraft(event('source', { textBody: 'Test', senderId }))
+    await reply(event('source', { senderId, senderAddress, revision: response.revision, to: 'ignored@example.test' }))
+    const answer = external.at(-1)!
+    assert.equal(answer.from.email, senderAddress)
+    assert.equal(answer.to, outside)
+    assert.equal(answer.headers?.['In-Reply-To'], '<source@example.test>')
+  }
+  assert.equal(sent.length, 0)
+  assert.equal(external.length, 4)
+})
+
+test('opening recipients does not allow a different reply target or a last-second blind copy', async t => {
+  const { db, env, event, sent, external } = fixture(t)
+  db.exec(sql)
+  env.COURRIER_EXTERNAL_RECIPIENTS = 'enabled'
+  const identity = { senderId: 'one', senderAddress: service }
+  const draft = await create(event('', { senderId: 'one', to: outside, content }))
+  const response = await replyDraft(event('source', { textBody: 'Test', senderId: 'one' }))
+  db.exec(`
+    CREATE TRIGGER add_copy AFTER UPDATE OF status ON outgoing_drafts WHEN NEW.status='sending'
+      BEGIN UPDATE outgoing_drafts SET bcc_address='late@example.test' WHERE id=NEW.id; END;
+    CREATE TRIGGER change_target AFTER UPDATE OF status ON drafts WHEN NEW.status='sending'
+      BEGIN UPDATE drafts SET to_address='late@example.test' WHERE id=NEW.id; END;
+  `)
+  await assert.rejects(send(event(draft.id, { ...identity, attachmentIds: [], revision: draft.revision })), { statusCode: 403 })
+  await assert.rejects(reply(event('source', { ...identity, revision: response.revision })), { statusCode: 403 })
+  assert.equal((await reopen(event(draft.id))).status, 'draft')
+  assert.equal(db.prepare('SELECT status FROM drafts').get()?.status, 'draft')
+  db.exec('DROP TRIGGER change_target; DROP TRIGGER add_copy')
+  await assert.rejects(send(event(draft.id, { ...identity, attachmentIds: [], revision: draft.revision })), { statusCode: 409 })
+  await assert.rejects(reply(event('source', { ...identity, revision: response.revision })), { statusCode: 403 })
+  assert.equal(sent.length + external.length, 0)
+})
+
+test('an external draft cannot leave after the owner loses access, the envelope changes, or the test resumes', async t => {
+  const { db, env, event, sent, external } = fixture(t)
+  db.exec(sql)
+  db.exec(readFileSync(new URL('../scripts/lib/local-outbox.sql', import.meta.url), 'utf8'))
+  Object.assign(env, { MAIL_OUTBOX: { async send() {} } })
+  for (const change of ['copy', 'grant', 'rollback']) {
+    env.COURRIER_EXTERNAL_RECIPIENTS = 'enabled'
+    const draft = await create(event('', { senderId: 'one', to: outside, content }))
+    const ticket = await send(event(draft.id, {
+      senderId: 'one', senderAddress: service, attachmentIds: [], revision: draft.revision, delayed: true,
+    }))
+    assert.ok('jobId' in ticket)
+    if (change === 'copy') db.prepare("UPDATE outgoing_drafts SET cc_address='late@example.test' WHERE id=?").run(draft.id)
+    if (change === 'grant') db.exec("UPDATE mailbox_access_grants SET status='suspended' WHERE mailbox_id='two'")
+    if (change === 'rollback') env.COURRIER_EXTERNAL_RECIPIENTS = undefined
+    db.exec('UPDATE mail_outbox SET due_at=0')
+    await dispatchOutbox(env as never, ticket.jobId)
+    assert.equal(db.prepare('SELECT state FROM mail_outbox WHERE id=?').get(ticket.jobId)?.state, 'failed')
+    db.exec("UPDATE mailbox_access_grants SET status='active' WHERE mailbox_id='two'")
+    assert.equal((await reopen(event(draft.id))).status, 'draft')
+  }
+  assert.equal(sent.length + external.length, 0)
+})
+
+test('external delivery preserves recipient validation and the limit across To, Cc and Bcc', async t => {
+  const { db, env, event, sent, external } = fixture(t)
+  db.exec(sql)
+  env.COURRIER_EXTERNAL_RECIPIENTS = 'enabled'
+  const many = Array.from({ length: 50 }, (_, i) => 'local' + i + '@example.test').join(',')
+  for (const fields of [{ to: outside, bcc: 'invalid' }, { to: many, cc: outside }, { to: 'a\u0000b@example.test' }]) {
+    const draft = await create(event('', { ...fields, senderId: 'one', content }))
+    await assert.rejects(send(event(draft.id, {
+      senderId: 'one', senderAddress: service, revision: draft.revision, attachmentIds: [],
+    })), { statusCode: 400 })
+    assert.equal((await reopen(event(draft.id))).status, 'draft')
+  }
+  assert.equal(sent.length + external.length, 0)
+})
+
+test('an external refusal unlocks the draft, a missing receipt never retries or switches providers', async t => {
+  const { db, env, event, sent } = fixture(t)
+  db.exec(sql)
+  env.COURRIER_EXTERNAL_RECIPIENTS = 'enabled'
+  const draft = await create(event('', { senderId: 'one', to: outside, content }))
+  const confirm = () => send(event(draft.id, {
+    senderId: 'one', senderAddress: service, revision: draft.revision, attachmentIds: [],
+  }))
+  let attempts = 0
+  env.CORRESPONDENCE_EXTERNAL.send = async () => {
+    attempts++
+    if (attempts === 1) throw Object.assign(new Error(), { code: 'E_RECIPIENT_NOT_ALLOWED' })
+    throw new Error('Missing receipt')
+  }
+  await assert.rejects(confirm(), { statusCode: 502 })
+  assert.equal((await reopen(event(draft.id))).status, 'draft')
+  await assert.rejects(confirm(), { statusCode: 503 })
+  await assert.rejects(confirm(), { statusCode: 409 })
+  assert.equal(attempts, 2)
+  assert.equal(sent.length, 0)
 })

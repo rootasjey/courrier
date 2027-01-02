@@ -1,4 +1,4 @@
-import { reserveSend } from '../../../utils/mail-outbox'
+import { recipientsHash, reserveSend, type ReservedSender } from '../../../utils/mail-outbox'
 import type { AccountUser } from '../../../utils/account-auth'
 import type { MailStorageBindings } from '../../../utils/mail-store'
 import { keepSetAsideThread } from '../../../utils/keep-set-aside-thread'
@@ -19,6 +19,8 @@ type ReplyRow = {
   sender_name: string
   sender_address: string
   envelope_from: string
+  envelope_to: string
+  is_outgoing: number
   folder: string
   is_reply_later: number
   mailbox_domain: string
@@ -81,6 +83,12 @@ function replySubject(subject: string) {
   return /^re:/i.test(clean) ? clean : `Re: ${clean}`
 }
 
+// Opening the recipient list must not turn a reply into a free-form send.
+function matchesReplyTarget(row: ReplyRow) {
+  const target = row.is_outgoing ? row.envelope_to : row.sender_address || row.envelope_from
+  return row.to_address.toLowerCase() === target.trim().toLowerCase()
+}
+
 export default defineEventHandler(async (event) => {
   const user = getWorkspaceUserFromContext(event)
   const bindings = event.context.cloudflare?.env as MailStorageBindings | undefined
@@ -96,7 +104,7 @@ export default defineEventHandler(async (event) => {
     SELECT drafts.id AS draft_id, drafts.to_address, drafts.subject, drafts.text_body, drafts.status,
       messages.id, coalesce(messages.rfc_message_id, messages.message_id) AS message_id,
       messages.in_reply_to, messages.references_header,
-      messages.sender_name, messages.sender_address, messages.envelope_from, messages.folder,
+      messages.sender_name, messages.sender_address, messages.envelope_from, messages.envelope_to, messages.is_outgoing, messages.folder,
       messages.mailbox_domain, messages.trashed_at, messages.is_reply_later
     FROM drafts
     JOIN messages ON messages.id = drafts.reply_to_message_id
@@ -118,9 +126,13 @@ export default defineEventHandler(async (event) => {
   }
 
   const sender = await confirmedDelivery(bindings, user, selection, [row.to_address], row.mailbox_domain)
+  if (sender.ownerMode === 'external' && !matchesReplyTarget(row)) {
+    throw createError({ statusCode: 403, statusMessage: 'Vérifie le destinataire de cette réponse.' })
+  }
+  const reserved = { ...sender, recipientsHash: await recipientsHash(row) }
   const pending = await reserveSend(bindings, user, {
     kind: 'reply', draftId: row.draft_id, targetId: messageId,
-    sender, delayed: selection.delayed,
+    sender: reserved, delayed: selection.delayed,
     claim: revision => bindings.DB.prepare(`
       UPDATE drafts SET status = 'sending', revision = ?, updated_at = ?
       WHERE id = ? AND mailbox_domain = ? AND status = 'draft'
@@ -133,12 +145,12 @@ export default defineEventHandler(async (event) => {
     `).bind(revision, new Date().toISOString(), row.draft_id, row.mailbox_domain, sender.id, sender.revision, user.activeWorkspaceId),
   })
   if (pending) return pending
-  return deliverReply(bindings, user, messageId, sender)
+  return deliverReply(bindings, user, messageId, reserved)
 })
 
 export async function deliverReply(
   bindings: MailStorageBindings, user: AccountUser, messageId: string,
-  sender: { id: string, address: string, revision: string },
+  sender: ReservedSender,
 ) {
   const selection = { senderId: sender.id, senderAddress: sender.address, revision: sender.revision }
   const fromAddress = sender.address
@@ -148,7 +160,7 @@ export async function deliverReply(
     SELECT drafts.id AS draft_id, drafts.to_address, drafts.subject, drafts.text_body, drafts.status,
       messages.id, coalesce(messages.rfc_message_id, messages.message_id) AS message_id,
       messages.in_reply_to, messages.references_header,
-      messages.sender_name, messages.sender_address, messages.envelope_from, messages.folder,
+      messages.sender_name, messages.sender_address, messages.envelope_from, messages.envelope_to, messages.is_outgoing, messages.folder,
       messages.mailbox_domain, messages.trashed_at, messages.is_reply_later
     FROM drafts
     JOIN messages ON messages.id = drafts.reply_to_message_id
@@ -162,15 +174,19 @@ export async function deliverReply(
   const row = claimedRow
   // Only release our own revision on a definite non-delivery. A lost
   // provider receipt is not a reason to make the reply sendable again.
-  const releaseReply = () => bindings.DB.prepare(`
-    UPDATE drafts SET status = 'draft', updated_at = ?
+  const releaseReply = (revision = sender.revision) => bindings.DB.prepare(`
+    UPDATE drafts SET status = 'draft', revision = ?, updated_at = ?
     WHERE id = ? AND status = 'sending' AND sender_mailbox_id = ? AND revision = ?
       AND ${workspaceReplyDraftScope('drafts', user.id)}
-  `).bind(new Date().toISOString(), row.draft_id, sender.id, sender.revision, user.activeWorkspaceId).run()
+  `).bind(revision, new Date().toISOString(), row.draft_id, sender.id, sender.revision, user.activeWorkspaceId).run()
 
   if (row.trashed_at || ['Trash', 'Screener'].includes(row.folder)) {
     await releaseReply()
     throw createError({ statusCode: 409, statusMessage: 'Ce message ne peut plus recevoir de réponse.' })
+  }
+  if (await recipientsHash(row) !== sender.recipientsHash) {
+    await releaseReply(crypto.randomUUID())
+    throw createError({ statusCode: 403, statusMessage: 'Le destinataire a changé. Recharge le brouillon avant de confirmer.' })
   }
   if (!row.text_body.trim()) {
     await releaseReply()
@@ -181,6 +197,10 @@ export async function deliverReply(
     await releaseReply()
     throw error
   })
+  if (current.ownerMode === 'external' && !matchesReplyTarget(row)) {
+    await releaseReply()
+    throw createError({ statusCode: 403, statusMessage: 'Vérifie le destinataire de cette réponse.' })
+  }
   const references = threadReferences(row)
   let result: Awaited<ReturnType<SendEmail['send']>>
   try {
@@ -197,7 +217,7 @@ export async function deliverReply(
     assertProviderReceipt(result)
   } catch (error) {
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : ''
-    const refused = isDefiniteRefusal(bindings, current, code)
+    const refused = isDefiniteRefusal(current, code)
     if (refused) await releaseReply()
     throw createError({
       statusCode: code ? 502 : 503,
