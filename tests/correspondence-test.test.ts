@@ -9,11 +9,14 @@ Object.assign(globalThis, {
   defineEventHandler: (fn: unknown) => fn,
   getRouterParam: (event: Request) => event.params.id,
   getQuery: (event: Request) => event.query ?? {},
+  requireUserSession: async () => { throw new Error('Missing local session fixture') },
   readBody: async (event: Request) => event.body,
   createError: (options: { statusMessage: string }) => Object.assign(new Error(options.statusMessage), options),
 })
 const list = (await import('../server/api/mailboxes/senders.get.ts')).default
 const create = (await import('../server/api/outgoing-drafts.post.ts')).default
+const reopen = (await import('../server/api/outgoing-drafts/[id].get.ts')).default
+const setPrimary = (await import('../server/api/workspace/primary-sender.put.ts')).default
 const send = (await import('../server/api/outgoing-drafts/[id]/send.post.ts')).default
 const replyDraft = (await import('../server/api/messages/[id]/draft.put.ts')).default
 const reply = (await import('../server/api/messages/[id]/send.post.ts')).default
@@ -21,6 +24,7 @@ const sql = readFileSync(new URL('../scripts/lib/provision-correspondence-test.s
 const service = 'hello@courrier.day'
 const developer = 'jeremie@corpinot.cc'
 const legacy = 'legacy-courrier-workspace'
+const pilot = { id: 'legacy-sender-courrier-test-verbatims-cc', address: 'courrier-test@verbatims.cc' }
 const outside = 'contact@example.test'
 const content = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Test' }] }] }
 
@@ -54,10 +58,11 @@ function fixture(t: TestContext) {
 
   // A local stub is the only permitted delivery target. Never contact Cloudflare.
   const sent: { from: { email: string }, to: string | string[] }[] = []
-  const unexpected = { async send() { throw new Error('Unexpected transport') } }
+  const unexpected = { async send() { assert.fail('Unexpected transport') } }
   const env = {
     DB: new ConcurrentD1(true, false, db),
     MAIL_STORE: new MemoryR2(),
+    COURRIER_DELIVERY_TEST_OWNER_ID: uid as string | undefined,
     ACCOUNT_EMAIL: unexpected, EMAIL: unexpected, CORRESPONDENCE: unexpected,
     CORRESPONDENCE_TEST: { async send(mail: typeof sent[number]) {
       sent.push(mail)
@@ -69,6 +74,119 @@ function fixture(t: TestContext) {
   }
   return { db, accountUser, sent, env, event }
 }
+
+test('the binding and even both provisioned rows are inert without explicit activation', async t => {
+  const { db, env, event, accountUser } = fixture(t)
+  env.COURRIER_DELIVERY_TEST_OWNER_ID = undefined
+  db.exec("INSERT INTO mailbox_senders VALUES ('one','ws','hello@courrier.day','correspondence')")
+  assert.deepEqual((await list(event())).senders, [])
+  db.exec("INSERT INTO mailbox_senders VALUES ('two','legacy-courrier-workspace','jeremie@corpinot.cc','correspondence')")
+  for (const setting of [undefined, '', 'not-a-uuid', crypto.randomUUID()]) {
+    env.COURRIER_DELIVERY_TEST_OWNER_ID = setting
+    assert.deepEqual((await list(event())).senders, [])
+    await assert.rejects(create(event('', { senderId: 'one', to: developer, content })), { statusCode: 403 })
+  }
+  env.COURRIER_DELIVERY_TEST_OWNER_ID = accountUser.id
+  Reflect.deleteProperty(env, 'CORRESPONDENCE_TEST')
+  assert.deepEqual((await list(event())).senders, [])
+})
+
+test('while active the trial hides the default pilot, rejects stale confirmations and preserves existing drafts', async t => {
+  const { db, env, event, accountUser, sent } = fixture(t)
+  accountUser.activeWorkspaceId = legacy
+  env.COURRIER_DELIVERY_TEST_OWNER_ID = undefined
+  db.exec(`
+    UPDATE workspace_domains SET verification_status='verified' WHERE id='legacy-domain-verbatims.cc';
+    INSERT INTO mailbox_access_grants (workspace_id,mailbox_id,user_id,created_at)
+      VALUES ('${legacy}','${pilot.id}','${accountUser.id}','now');
+    INSERT INTO mailbox_senders VALUES ('${pilot.id}','${legacy}','${pilot.address}','pilot');
+    INSERT INTO workspace_primary_senders VALUES ('${legacy}','${pilot.id}');
+  `)
+  db.exec(sql)
+  assert.equal((await list(event())).suggestedId, pilot.id)
+  const old = await create(event('', { to: outside, content }))
+  assert.equal(old.senderId, pilot.id)
+
+  env.COURRIER_DELIVERY_TEST_OWNER_ID = accountUser.id
+  assert.deepEqual(await list(event()), {
+    senders: [{ id: 'two', address: developer }], primaryId: null, suggestedId: 'two', primaryLocked: true,
+  })
+  for (const senderId of [undefined, pilot.id]) {
+    await assert.rejects(create(event('', { senderId, to: outside, content })), { statusCode: 403 })
+  }
+  const stale = { senderId: pilot.id, senderAddress: pilot.address, revision: old.revision, attachmentIds: [] }
+  await assert.rejects(send(event(old.id, stale)), { statusCode: 403 })
+  const draft = await reopen(event(old.id))
+  assert.equal(draft.senderId, null)
+  assert.equal(draft.status, 'draft')
+  assert.equal(draft.revision, old.revision)
+  assert.equal(sent.length, 0)
+
+  env.COURRIER_DELIVERY_TEST_OWNER_ID = undefined
+  assert.equal((await list(event())).suggestedId, pilot.id)
+  assert.equal((await reopen(event(old.id))).senderId, pilot.id)
+})
+
+test('a temporary choice cannot overwrite the saved workspace default, even with fresh MFA', async t => {
+  const { db, event, accountUser } = fixture(t)
+  db.exec(sql)
+  db.prepare("INSERT INTO auth_mfa_recovery_codes VALUES ('factor', ?, 'fixture', 'now', NULL)").run(accountUser.id)
+  t.mock.method(globalThis, 'requireUserSession', async () => ({
+    user: accountUser, activeWorkspaceId: accountUser.activeWorkspaceId,
+    secure: { sessionVersion: 1, mfaVerifiedAt: Date.now() },
+  }))
+  await assert.rejects(setPrimary(event('', { senderId: 'one' })), { statusCode: 409 })
+  assert.equal(db.prepare('SELECT count(*) AS n FROM workspace_primary_senders').get()?.n, 0)
+})
+
+test('a later grant never extends the trial to a second account', async t => {
+  const { db, event, accountUser, sent } = fixture(t)
+  db.exec(sql)
+  const ownerId = accountUser.id
+  const guestId = crypto.randomUUID()
+  db.exec(`
+    INSERT INTO users (id,email,created_at,updated_at) VALUES ('${guestId}','extra@example.test','now','now');
+    INSERT INTO workspace_memberships (id,workspace_id,user_id,role,created_at)
+      VALUES ('extra','ws','${guestId}','member','now');
+    INSERT INTO mailbox_access_grants (workspace_id,mailbox_id,user_id,created_at)
+      VALUES ('ws','one','${guestId}','now');
+  `)
+  accountUser.id = guestId
+  assert.deepEqual((await list(event())).senders, [])
+  await assert.rejects(create(event('', { senderId: 'one', to: developer, content })), { statusCode: 403 })
+  await assert.rejects(replyDraft(event('source', { textBody: 'Test', senderId: 'one' })), { statusCode: 403 })
+  accountUser.id = ownerId
+  assert.deepEqual((await list(event())).senders, [])
+  db.prepare("UPDATE mailbox_access_grants SET status='suspended' WHERE user_id=?").run(guestId)
+  assert.equal((await list(event())).senders.length, 1)
+  assert.equal(sent.length, 0)
+})
+
+test('both mailboxes, both owner roles and platform rights must stay valid through delivery', async t => {
+  const { db, event, sent } = fixture(t)
+  db.exec(sql)
+  for (const change of [
+    "DELETE FROM mailbox_senders WHERE mailbox_id='two'",
+    "UPDATE mailbox_access_grants SET status='suspended' WHERE mailbox_id='two'",
+    "UPDATE workspace_memberships SET role='admin' WHERE id='one'",
+    "UPDATE workspace_memberships SET role='member' WHERE id='two'",
+    "UPDATE workspace_domains SET verification_status='suspended' WHERE id='b'",
+    "DELETE FROM platform_admins",
+  ]) {
+    db.exec('SAVEPOINT beforeChange')
+    db.exec(change)
+    assert.deepEqual((await list(event())).senders, [])
+    db.exec('ROLLBACK TO beforeChange; RELEASE beforeChange')
+  }
+  const draft = await create(event('', { senderId: 'one', to: developer, content }))
+  db.exec(`CREATE TRIGGER lose_rights AFTER UPDATE OF status ON outgoing_drafts WHEN NEW.status='sending'
+    BEGIN DELETE FROM platform_admins; END;`)
+  await assert.rejects(send(event(draft.id, {
+    senderId: 'one', senderAddress: service, revision: draft.revision, attachmentIds: [],
+  })), { statusCode: 403 })
+  assert.equal(sent.length, 0)
+  assert.equal(db.prepare('SELECT status FROM outgoing_drafts WHERE id=?').get(draft.id)?.status, 'draft')
+})
 
 test('operator provisioning is atomic, repeatable and does not change primary senders', async t => {
   const { db, event, accountUser } = fixture(t)
@@ -92,7 +210,9 @@ test('operator provisioning is atomic, repeatable and does not change primary se
   assert.equal(provision.run().changes, 0)
 
   db.exec("INSERT INTO mailbox_senders VALUES ('other','ws','other@courrier.day','correspondence')")
-  assert.deepEqual(await list(event()), { senders: [{ id: 'one', address: service }], primaryId: null, suggestedId: null })
+  assert.deepEqual(await list(event()), {
+    senders: [{ id: 'one', address: service }], primaryId: null, suggestedId: 'one', primaryLocked: true,
+  })
   accountUser.activeWorkspaceId = legacy
   assert.deepEqual((await list(event())).senders, [{ id: 'two', address: developer }])
 })

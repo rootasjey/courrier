@@ -1,15 +1,16 @@
 <template>
   <section class="workspace-section primary-sender" aria-labelledby="primary-sender-title">
     <h2 id="primary-sender-title">{{ $t('workspace.primarySender') }}</h2>
-    <p>{{ $t('workspace.primarySenderHint') }}</p>
-    <form v-if="choices?.senders.length" @submit.prevent="save">
+    <p v-if="choices?.primaryLocked">{{ $t('workspace.primarySenderLocked') }}</p>
+    <p v-else>{{ $t('workspace.primarySenderHint') }}</p>
+    <form v-if="choices?.senders.length && !choices.primaryLocked" @submit.prevent="save">
       <select v-model="selected" :aria-label="$t('workspace.primarySender')" :disabled="busy" required>
         <option value="" disabled>{{ $t('workspace.chooseMailbox') }}</option>
         <option v-for="row in choices.senders" :key="row.id" :value="row.id">{{ row.address }}</option>
       </select>
       <button type="submit" :disabled="busy || !selected || selected === choices.primaryId">{{ $t('workspace.saveSender') }}</button>
     </form>
-    <p v-else-if="choices">{{ $t('workspace.noSender') }}</p>
+    <p v-else-if="choices && !choices.primaryLocked">{{ $t('workspace.noSender') }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <NuxtLink v-if="reauth" :to="{ path: '/mfa', query: { redirect: '/workspace' } }">{{ $t('workspace.verifyMfa') }}</NuxtLink>
   </section>

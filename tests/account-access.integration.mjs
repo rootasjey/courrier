@@ -625,6 +625,8 @@ try {
       remote: false,
     }])
     assert.ok(!config.send_email.some(binding => binding.name === 'CORRESPONDENCE'))
+    assert.equal(config.vars?.COURRIER_DELIVERY_TEST_OWNER_ID, undefined)
+    assert.equal(config.previews.vars?.COURRIER_DELIVERY_TEST_OWNER_ID, undefined)
     assert.deepEqual(config.previews.send_email.map(binding => binding.name).sort(), ['ACCOUNT_EMAIL', 'EMAIL'])
   })
 

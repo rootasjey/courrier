@@ -1,6 +1,7 @@
 -- Operator action only. Not a migration: deploying the Worker grants no sends.
 -- Either insert both identities or neither. Do not repair partial/conflicting
 -- state automatically, grant mailbox access, or change the default senders.
+-- The separate Worker owner setting must be absent while provisioning.
 WITH eligible AS (
   SELECT mb.id, mb.workspace_id, lower(mb.address) AS address, wm.user_id, wm.role
   FROM mailboxes mb
@@ -14,6 +15,11 @@ WITH eligible AS (
   JOIN role_permissions rp ON rp.role = wm.role AND rp.permission = 'mail.send'
   WHERE mb.status = 'active' AND mb.archived_at IS NULL AND mb.deletion_started_at IS NULL
     AND wd.verification_status = 'verified'
+    AND NOT EXISTS (
+      SELECT 1 FROM mailbox_access_grants other
+      WHERE other.workspace_id = g.workspace_id AND other.mailbox_id = g.mailbox_id
+        AND other.user_id <> g.user_id AND other.status = 'active'
+    )
     AND (
       (mb.address = 'hello@courrier.day' AND wd.domain = 'courrier.day' AND w.name = 'Courrier')
       OR (mb.address = 'jeremie@corpinot.cc' AND wd.domain = 'corpinot.cc' AND w.id = 'legacy-courrier-workspace')

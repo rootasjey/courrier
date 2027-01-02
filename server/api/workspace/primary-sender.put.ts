@@ -7,6 +7,10 @@ export default defineEventHandler(async (event) => {
   const user = await requireWorkspacePermission(event, 'workspace.settings.manage')
   await requireFreshWorkspaceMfa(event, user.id)
   const env = event.context.cloudflare?.env as MailStorageBindings
+  if (env.COURRIER_DELIVERY_TEST_OWNER_ID !== undefined) {
+    throw createError({ statusCode: 409, statusMessage: 'Adresse principale inchangée pendant le test de livraison.' })
+  }
+
   const body = await readBody<{ senderId?: unknown }>(event)
   if (typeof body?.senderId !== 'string') throw createError({ statusCode: 400 })
   const sender = await requireSender(env, user, body.senderId)
