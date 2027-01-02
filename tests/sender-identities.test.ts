@@ -25,6 +25,7 @@ const getDraft = (await import('../server/api/outgoing-drafts/[id].get.ts')).def
 const send = (await import('../server/api/outgoing-drafts/[id]/send.post.ts')).default
 const replyDraft = (await import('../server/api/messages/[id]/draft.put.ts')).default
 const sendReply = (await import('../server/api/messages/[id]/send.post.ts')).default
+const { dispatchOutbox } = await import('../server/utils/dispatch-outbox.ts')
 const content = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Bonjour' }] }] }
 const body = { subject: 'Test local', to: 'recipient@example.test', content }
 const first = 'hello@wellness.test'
@@ -82,6 +83,96 @@ function fixture(t: TestContext) {
   }
   return { sqlite, user, event, env, sent, checkCopy }
 }
+
+async function queuedFixture(t: TestContext) {
+  const f = fixture(t)
+  f.sqlite.exec(readFileSync(new URL('../scripts/lib/local-outbox.sql', import.meta.url), 'utf8'))
+  const events: unknown[] = []
+  Object.assign(f.env, { MAIL_OUTBOX: {
+    async send(payload: unknown, options: unknown) { events.push([payload, options]) },
+  } })
+  const draft = await create(f.event('', body))
+  const ticket = await send(f.event(draft.id, {
+    delayed: true, senderId: 'a', senderAddress: first, revision: draft.revision, attachmentIds: [],
+  }))
+  assert.ok('jobId' in ticket)
+  const id = ticket.jobId
+  assert.deepEqual(events, [[{ jobId: id }, { delaySeconds: 10 }]])
+  const dispatch = () => dispatchOutbox(f.env as never, id)
+  const state = () => f.sqlite.prepare('SELECT state FROM mail_outbox WHERE id=?').get(id)?.state
+  const expire = () => f.sqlite.prepare('UPDATE mail_outbox SET due_at=0 WHERE id=?').run(id)
+  return { ...f, draft, dispatch, state, expire }
+}
+
+test('outbox waits for its deadline; concurrent and replayed jobs deliver just once', async (t) => {
+  const { dispatch, state, expire, sent } = await queuedFixture(t)
+  assert.ok(Number(await dispatch()) > 0)
+  assert.equal(state(), 'pending')
+  assert.equal(sent.length, 0)
+  expire()
+  await Promise.all([dispatch(), dispatch()])
+  await dispatch()
+  assert.equal(state(), 'sent')
+  assert.equal(sent.length, 1)
+})
+
+test('outbox rechecks the mailbox grant after the delay and releases denied drafts', async (t) => {
+  const { sqlite, draft, dispatch, state, expire, sent } = await queuedFixture(t)
+  sqlite.exec("DELETE FROM mailbox_access_grants WHERE mailbox_id='a'")
+  expire()
+  await dispatch()
+  assert.equal(state(), 'failed')
+  assert.equal(sent.length, 0)
+  assert.equal(sqlite.prepare('SELECT status FROM outgoing_drafts WHERE id=?').get(draft.id)?.status, 'draft')
+})
+
+test('outbox does not retry if the provider receipt is uncertain', async (t) => {
+  const { dispatch, state, expire, env } = await queuedFixture(t)
+  let attempts = 0
+  env.CORRESPONDENCE.send = async () => { attempts++; throw new Error('Lost receipt') }
+  expire()
+  await dispatch()
+  await dispatch()
+  assert.equal(state(), 'uncertain')
+  assert.equal(attempts, 1)
+})
+
+test('delayed request never falls back to immediate delivery, even if queueing fails', async (t) => {
+  const { sqlite, event, env, sent } = fixture(t)
+  const draft = await create(event('', body))
+  const payload = { delayed: true, senderId: 'a', senderAddress: first, revision: draft.revision, attachmentIds: [] }
+  await assert.rejects(send(event(draft.id, payload)), { statusCode: 503 })
+  sqlite.exec(readFileSync(new URL('../scripts/lib/local-outbox.sql', import.meta.url), 'utf8'))
+  Object.assign(env, { MAIL_OUTBOX: { async send() { throw new Error('Queue unavailable') } } })
+  await assert.rejects(send(event(draft.id, payload)), { statusCode: 503 })
+  assert.equal(sqlite.prepare('SELECT state FROM mail_outbox').get()?.state, 'failed')
+  assert.equal((await getDraft(event(draft.id))).status, 'draft')
+  assert.equal((await getDraft(event(draft.id))).revision, draft.revision)
+  const reply = await replyDraft(event('source', { textBody: 'Test', senderId: 'b' }))
+  const confirmation = { delayed: true, senderId: 'b', senderAddress: second, revision: reply.revision }
+  await assert.rejects(sendReply(event('source', confirmation)), { statusCode: 503 })
+
+  // Both editors can retry the same revision without a reload.
+  Object.assign(env, { MAIL_OUTBOX: { async send() {} } })
+  assert.ok('jobId' in await send(event(draft.id, payload)))
+  assert.ok('jobId' in await sendReply(event('source', confirmation)))
+  assert.equal(sent.length, 0)
+})
+
+test('trashing a thread during an immediate send leaves the unsent reply retryable', async (t) => {
+  const { event, sqlite, sent } = fixture(t)
+  const draft = await replyDraft(event('source', { textBody: 'Bonjour', senderId: 'b' }))
+  const confirm = () => sendReply(event('source', { senderId: 'b', senderAddress: second, revision: draft.revision }))
+  sqlite.exec(`CREATE TRIGGER trash_on_claim AFTER UPDATE OF status ON drafts WHEN NEW.status='sending'
+    BEGIN UPDATE messages SET trashed_at='now' WHERE id=NEW.reply_to_message_id; END;`)
+  await assert.rejects(confirm(), { statusCode: 409 })
+  assert.equal(sent.length, 0)
+
+  sqlite.exec("DROP TRIGGER trash_on_claim; UPDATE messages SET trashed_at=NULL WHERE id='source'")
+  assert.equal((await getReply(event('source')))?.status, 'draft')
+  await confirm()
+  assert.deepEqual(sent.map(mail => mail.text), ['Bonjour'])
+})
 
 test('new mail uses the workspace primary; explicitly changing it preserves draft visibility and the sent MIME', async (t) => {
   const { event, sqlite, sent, checkCopy } = fixture(t)
@@ -230,6 +321,39 @@ function replyEditor(t: TestContext, event: ReturnType<typeof fixture>['event'])
     afterSend: async () => {},
   })
 }
+
+test('a senderless reply survives provisioning, explicit selection and a fresh editor', async (t) => {
+  const { event, sqlite, sent } = fixture(t)
+  sqlite.exec("DELETE FROM mailbox_senders WHERE mailbox_id IN ('a', 'b')")
+  const initial = await replyDraft(event('source', { textBody: 'Bien reçu.', senderId: null }))
+  const choices = () => list(event('', null, { replyTo: 'source' }))
+  assert.deepEqual((await choices()).senders, [])
+
+  sqlite.exec("INSERT INTO mailbox_senders SELECT id,workspace_id,address,'correspondence' FROM mailboxes WHERE id='b'")
+  const ui = replyEditor(t, event)
+  await ui.openComposer()
+  assert.equal(ui.body.value, 'Bien reçu.')
+  assert.deepEqual(ui.senders.value, [{ id: 'b', address: second }])
+  assert.equal(ui.senderId.value, '')
+  await ui.requestSend()
+  assert.equal(ui.sendConfirmOpen.value, false)
+  assert.equal((await getReply(event('source'))).revision, initial.revision)
+
+  ui.senderId.value = 'b'
+  assert.equal(ui.saving.value, true)
+  await ui.minimize()
+  const reopened = replyEditor(t, event)
+  await reopened.openComposer()
+  assert.equal(reopened.sender.value?.address, second)
+  assert.equal(reopened.body.value, 'Bien reçu.')
+  await reopened.requestSend()
+  assert.equal(reopened.sendConfirmOpen.value, true)
+  assert.equal(sent.length, 0)
+  await reopened.send()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].from.email, second)
+  assert.equal(sent[0].text, 'Bien reçu.')
+})
 
 test('two editors cannot confirm a concurrent save as their own reply', async (t) => {
   const { event, sent } = fixture(t)

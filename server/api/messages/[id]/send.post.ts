@@ -1,3 +1,5 @@
+import { reserveSend } from '../../../utils/mail-outbox'
+import type { AccountUser } from '../../../utils/account-auth'
 import type { MailStorageBindings } from '../../../utils/mail-store'
 import { keepSetAsideThread } from '../../../utils/keep-set-aside-thread'
 import { clearReplyLaterThread } from '../../../utils/reply-later-thread'
@@ -90,7 +92,7 @@ export default defineEventHandler(async (event) => {
   const messageId = getRouterParam(event, 'id')
   if (!messageId) throw createError({ statusCode: 400, statusMessage: 'Message manquant.' })
 
-  let row = await bindings.DB.prepare(`
+  const row = await bindings.DB.prepare(`
     SELECT drafts.id AS draft_id, drafts.to_address, drafts.subject, drafts.text_body, drafts.status,
       messages.id, coalesce(messages.rfc_message_id, messages.message_id) AS message_id,
       messages.in_reply_to, messages.references_header,
@@ -116,17 +118,30 @@ export default defineEventHandler(async (event) => {
   }
 
   const sender = await confirmedSender(bindings, user, selection, row.mailbox_domain)
-  const fromAddress = sender.address
-  const claim = await bindings.DB.prepare(`
-    UPDATE drafts SET status = 'sending', updated_at = ?
-    WHERE id = ? AND mailbox_domain = ? AND status = 'draft'
-      AND sender_mailbox_id = ? AND coalesce(revision, id) = ?
-      AND ${workspaceReplyDraftScope('drafts', user.id)}
-  `).bind(new Date().toISOString(), row.draft_id, row.mailbox_domain, sender.id, sender.revision, user.activeWorkspaceId).run()
-  if (!claim.meta.changes) {
-    throw createError({ statusCode: 409, statusMessage: 'Le brouillon a changé ou est en cours d’envoi. Recharge-le avant de confirmer.' })
-  }
+  const pending = await reserveSend(bindings, user, {
+    kind: 'reply', draftId: row.draft_id, targetId: messageId,
+    sender, delayed: selection.delayed,
+    claim: revision => bindings.DB.prepare(`
+      UPDATE drafts SET status = 'sending', revision = ?, updated_at = ?
+      WHERE id = ? AND mailbox_domain = ? AND status = 'draft'
+        AND sender_mailbox_id = ? AND coalesce(revision, id) = ?
+        AND EXISTS (
+          SELECT 1 FROM messages AS source WHERE source.id = drafts.reply_to_message_id
+            AND source.trashed_at IS NULL AND source.folder NOT IN ('Trash', 'Screener')
+        )
+        AND ${workspaceReplyDraftScope('drafts', user.id)}
+    `).bind(revision, new Date().toISOString(), row.draft_id, row.mailbox_domain, sender.id, sender.revision, user.activeWorkspaceId),
+  })
+  if (pending) return pending
+  return deliverReply(bindings, user, messageId, sender)
+})
 
+export async function deliverReply(
+  bindings: MailStorageBindings, user: AccountUser, messageId: string,
+  sender: { id: string, address: string, revision: string },
+) {
+  const selection = { senderId: sender.id, senderAddress: sender.address, revision: sender.revision }
+  const fromAddress = sender.address
   // Only the confirmed sender and revision may be claimed. Read that snapshot
   // again with the original mailbox permissions before talking to the provider.
   const claimedRow = await bindings.DB.prepare(`
@@ -137,27 +152,33 @@ export default defineEventHandler(async (event) => {
       messages.mailbox_domain, messages.trashed_at, messages.is_reply_later
     FROM drafts
     JOIN messages ON messages.id = drafts.reply_to_message_id
-    WHERE messages.id = ? AND drafts.status = 'sending' AND drafts.sender_mailbox_id = ?
+    WHERE messages.id = ? AND drafts.status = 'sending' AND drafts.sender_mailbox_id = ? AND drafts.revision = ?
       AND ${workspaceMessageScope('messages', user.id)}
       AND ${workspaceReplyDraftScope('drafts', user.id)}
-  `).bind(messageId, sender.id, user.activeWorkspaceId, user.activeWorkspaceId).first<ReplyRow>()
+  `).bind(messageId, sender.id, sender.revision, user.activeWorkspaceId, user.activeWorkspaceId).first<ReplyRow>()
   if (!claimedRow) {
     throw createError({ statusCode: 409, statusMessage: 'Le brouillon a changé pendant la préparation de l’envoi.' })
   }
-  row = claimedRow
+  const row = claimedRow
+  // Only release our own revision on a definite non-delivery. A lost
+  // provider receipt is not a reason to make the reply sendable again.
+  const releaseReply = () => bindings.DB.prepare(`
+    UPDATE drafts SET status = 'draft', updated_at = ?
+    WHERE id = ? AND status = 'sending' AND sender_mailbox_id = ? AND revision = ?
+      AND ${workspaceReplyDraftScope('drafts', user.id)}
+  `).bind(new Date().toISOString(), row.draft_id, sender.id, sender.revision, user.activeWorkspaceId).run()
+
+  if (row.trashed_at || ['Trash', 'Screener'].includes(row.folder)) {
+    await releaseReply()
+    throw createError({ statusCode: 409, statusMessage: 'Ce message ne peut plus recevoir de réponse.' })
+  }
   if (!row.text_body.trim()) {
-    await bindings.DB.prepare(`UPDATE drafts SET status = 'draft', updated_at = ?
-      WHERE id = ? AND mailbox_domain = ? AND status = 'sending'
-        AND ${workspaceReplyDraftScope('drafts', user.id)}`)
-      .bind(new Date().toISOString(), row.draft_id, row.mailbox_domain, user.activeWorkspaceId).run()
+    await releaseReply()
     throw createError({ statusCode: 400, statusMessage: 'Écris un message avant de l’envoyer.' })
   }
 
   const current = await confirmedSender(bindings, user, selection, row.mailbox_domain).catch(async (error) => {
-    await bindings.DB.prepare(`UPDATE drafts SET status = 'draft', updated_at = ?
-      WHERE id = ? AND status = 'sending' AND sender_mailbox_id = ?
-        AND ${workspaceReplyDraftScope('drafts', user.id)}`)
-      .bind(new Date().toISOString(), row.draft_id, sender.id, user.activeWorkspaceId).run()
+    await releaseReply()
     throw error
   })
   const references = threadReferences(row)
@@ -178,11 +199,7 @@ export default defineEventHandler(async (event) => {
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : ''
     const refused = current.transport === 'pilot' && code
       && !['E_INTERNAL_SERVER_ERROR', 'E_RATE_LIMIT_EXCEEDED', 'E_DELIVERY_FAILED'].includes(code)
-    if (refused) {
-      await bindings.DB.prepare(`UPDATE drafts SET status = 'draft', updated_at = ? WHERE id = ?
-        AND mailbox_domain = ? AND ${workspaceReplyDraftScope('drafts', user.id)}`)
-        .bind(new Date().toISOString(), row.draft_id, row.mailbox_domain, user.activeWorkspaceId).run()
-    }
+    if (refused) await releaseReply()
     throw createError({
       statusCode: code ? 502 : 503,
       statusMessage: refused
@@ -211,7 +228,7 @@ export default defineEventHandler(async (event) => {
         ) VALUES (?, ?, ?, ?, 'Courrier', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cleared', 1, NULL, 1, ?)
       `).bind(
         id, result.messageId, fromAddress, row.to_address, fromAddress, replySubject(row.subject),
-        sentAt, sentAt, row.message_id, references.join(' '), row.text_body, rawObjectKey, sender.domain, row.folder, row.id,
+        sentAt, sentAt, row.message_id, references.join(' '), row.text_body, rawObjectKey, current.domain, row.folder, row.id,
       ),
       bindings.DB.prepare(`DELETE FROM drafts WHERE id = ? AND mailbox_domain = ?
         AND ${workspaceReplyDraftScope('drafts', user.id)}`)
@@ -235,4 +252,4 @@ export default defineEventHandler(async (event) => {
   }
 
   return { id, messageId: result.messageId, sentAt, folder: row.folder }
-})
+}

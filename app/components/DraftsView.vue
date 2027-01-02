@@ -76,6 +76,7 @@
 
     <OutgoingComposer
       v-if="canWriteMail && composeOpen"
+      ref="outgoingEditor"
       :open="composeOpen"
       :draft-id="selectedDraftId"
       @update:open="onComposerOpenChange"
@@ -140,6 +141,17 @@ const loading = ref(true)
 const error = ref('')
 const composeOpen = ref(false)
 const selectedDraftId = ref<string | null>(null)
+const outgoingEditor = ref<{ closeComposer: () => Promise<boolean> } | null>(null)
+useUndoSend({
+  busy: () => composeOpen.value || Boolean(draftToDelete.value),
+  park: async () => await outgoingEditor.value?.closeComposer() ?? false,
+  open(draft) {
+    if (draft.kind !== 'message' || !canWriteMail.value) return false
+    void openDraft(draft.target)
+    return true
+  },
+})
+watch(useMailStateRefreshRevision(), () => { void loadDrafts() })
 const draftToDelete = ref<DraftSummary | null>(null)
 const deletingId = ref('')
 const readOnlyDraft = ref<ReadOnlyDraft | null>(null)

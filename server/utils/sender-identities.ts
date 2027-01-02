@@ -89,6 +89,7 @@ export function assertProviderReceipt(result: { messageId: string }) {
 }
 
 export type SenderConfirmation = {
+  delayed?: boolean
   senderId?: unknown
   senderAddress?: unknown
   revision?: unknown

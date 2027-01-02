@@ -137,6 +137,10 @@ test('workspace management routes are limited to exact methods and UUID resource
 test('mail permissions are method-specific and unknown endpoints are denied', () => {
   assert.equal(permissionFor('/api/mailboxes/senders', 'GET'), 'mail.write')
   assert.equal(permissionFor('/api/mailboxes/senders', 'POST'), null)
+  const pending = '/api/outbox/00000000-0000-4000-8000-000000000001'
+  assert.equal(permissionFor(pending, 'GET'), 'mail.send')
+  assert.equal(permissionFor(pending, 'DELETE'), 'mail.send')
+  assert.equal(permissionFor(pending, 'POST'), null)
   assert.equal(permissionFor('/api/messages', 'GET'), 'mail.read')
   assert.equal(permissionFor('/api/contacts/profile', 'GET'), 'mail.read')
   assert.equal(permissionFor('/api/contacts/profile', 'PUT'), 'mail.write')

@@ -1,10 +1,12 @@
 import { nextTick, ref, watch, type ComputedRef } from 'vue'
 import { isDraftConflict } from '../utils/draft-conflict'
 import { useSenderIdentity } from './useSenderIdentity'
+import type { useUndoSend } from './useUndoSend'
 import type { SenderOptions } from '#shared/utils/sender-identity'
 
 type ReplyableMessage = {
   id: string
+  subject?: string
 }
 
 type ReplyDraft = {
@@ -23,6 +25,7 @@ type SentReply = {
 }
 
 export function useMailReply(options: {
+  undo?: ReturnType<typeof useUndoSend>
   activeMessage: ComputedRef<ReplyableMessage | undefined>
   canWrite: ComputedRef<boolean>
   translate: (key: string) => string
@@ -52,7 +55,7 @@ export function useMailReply(options: {
     saveTimer = undefined
   }
 
-  watch([body, senderId], () => {
+  watch([body, senderId], ([, selected], [, previous]) => {
     if (!options.canWrite.value || !composerOpen.value || loading.value || draftStatus.value === 'sending') return
     editNumber++
     review = null
@@ -60,6 +63,11 @@ export function useMailReply(options: {
     stopTimer()
     saved.value = false
     if (conflict.value) return
+    // An explicit choice on a saved draft is not typing: persist it immediately.
+    if (selected !== previous && selected && revision.value) {
+      void saveDraft()
+      return
+    }
     saveTimer = setTimeout(() => { void saveDraft() }, 650)
   }, { flush: 'sync' })
 
@@ -184,27 +192,43 @@ export function useMailReply(options: {
 
   async function requestSend() {
     if (!options.canWrite.value || !sender.value || !body.value.trim() || sending.value || loading.value) return
-    if (!await saveDraft() || !saved.value || !revision.value || error.value || !composerOpen.value
+    // A rejected reservation leaves the saved draft ready for a manual retry.
+    // A missing receipt instead locks it as 'sending', even if the text is unchanged.
+    if (!await saveDraft() || !saved.value || !revision.value || !composerOpen.value
+      || draftStatus.value !== 'draft' || (error.value && !options.undo?.enabled.value)
       || persistedEdit !== editNumber || !sender.value || !body.value.trim()
       || !options.canWrite.value || options.activeMessage.value?.id !== draftTargetId.value) return
     review = confirmation()
+    if (options.undo?.enabled.value) return send()
     sendConfirmOpen.value = true
   }
 
   async function send() {
     if (!options.canWrite.value) return
+    const undo = options.undo?.enabled.value ? options.undo : null
     const messageId = draftTargetId.value
     if (!messageId || options.activeMessage.value?.id !== messageId || sending.value || !sender.value
-      || !sendConfirmOpen.value || !review || review.revision !== revision.value) return
+      || (!undo && !sendConfirmOpen.value) || !review || review.revision !== revision.value) return
     const confirmed = review
     review = null
     sending.value = true
     error.value = ''
     let sent: SentReply | undefined
     try {
-      sent = await $fetch<SentReply>(`/api/messages/${encodeURIComponent(messageId)}/send`, { method: 'POST', body: confirmed })
+      const url = `/api/messages/${encodeURIComponent(messageId)}/send`
+      if (undo) {
+        await undo.submit(url, confirmed, {
+          kind: 'reply', target: messageId, subject: options.activeMessage.value?.subject || '',
+        })
+      } else {
+        const result = await $fetch<SentReply>(url, { method: 'POST', body: confirmed })
+        if (messageId !== options.activeMessage.value?.id) return
+        sent = result
+      }
+      if (messageId !== draftTargetId.value) return
       sendConfirmOpen.value = false
       composerOpen.value = false
+      if (undo) draftTargetId.value = ''
     } catch (sendError) {
       sendConfirmOpen.value = false
       const data = sendError && typeof sendError === 'object' && 'data' in sendError ? sendError.data : null

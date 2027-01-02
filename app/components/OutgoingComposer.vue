@@ -17,11 +17,11 @@
           </NTooltip>
         </div>
 
-        <section ref="composerWindow" v-show="mode !== 'minimized'" class="compose-window" :class="`is-${mode}`" role="dialog" :aria-modal="mode === 'full' ? 'true' : undefined" aria-labelledby="compose-title">
+        <section ref="composerWindow" v-show="mode !== 'minimized'" class="compose-window" :class="`is-${mode}`" role="dialog" :aria-modal="mode === 'full' && !undo.visible.value.length ? 'true' : undefined" aria-labelledby="compose-title">
           <header class="compose-header">
             <h2 id="compose-title" :class="{ 'sr-only': mode === 'full' }">{{ $t('composer.newMessage') }}</h2>
             <div class="compose-window-actions">
-              <button class="compose-drafts-count" type="button" :disabled="loading" @click="openDrafts">
+              <button class="compose-drafts-count" type="button" :disabled="loading || sending" @click="openDrafts">
                 <span class="compose-drafts-icon i-tabler-egg" aria-hidden="true" />
                 {{ $t(draftCount === 1 ? 'composer.draftCountOne' : 'composer.draftCountMany', { count: draftCount }) }}
               </button>
@@ -53,7 +53,7 @@
             {{ $t('composer.noSender') }}
           </div>
           <template v-else>
-            <div class="compose-body">
+            <div class="compose-body" :inert="sending">
               <label class="compose-subject-block">
                 <span class="sr-only">{{ $t('composer.subject') }}</span>
                 <input ref="subjectInput" v-model="subject" class="compose-subject-input" type="text" :placeholder="$t('composer.newMessage')" :disabled="sending || draftStatus === 'sending'" @keydown.enter.prevent="focusRecipientInput">
@@ -240,6 +240,7 @@ const emit = defineEmits<{ 'update:open': [value: boolean], sent: [messageId: st
 const { $t } = useI18n()
 
 const { sender, senderId, senders, selectSender, confirmation, resetSender, revision: draftRevision } = useSenderIdentity()
+const undo = useUndoSend()
 const draftId = ref('')
 const draftCount = ref(0)
 const subject = ref('')
@@ -638,11 +639,12 @@ async function requestSend() {
   if (!await saveDraft()) return
   if (!canSend.value || !saved.value || !draftRevision.value || saveRevision !== savedRevision) return
   reviewed = { ...confirmation(), id: draftId.value, attachmentIds: attachments.value.map(file => file.id) }
+  if (undo.enabled.value) return sendDraft()
   confirmSend.value = true
 }
 
 async function sendDraft() {
-  if (!draftId.value || !canSend.value || !confirmSend.value || !reviewed
+  if (!draftId.value || !canSend.value || (!undo.enabled.value && !confirmSend.value) || !reviewed
     || reviewed.id !== draftId.value || reviewed.revision !== draftRevision.value || !saved.value) return
   const confirmed = reviewed
   reviewed = null
@@ -650,8 +652,14 @@ async function sendDraft() {
   error.value = ''
   confirmSend.value = false
   try {
-    const result = await $fetch<{ id: string }>(`/api/outgoing-drafts/${encodeURIComponent(draftId.value)}/send`, { method: 'POST', body: confirmed })
-    emit('sent', result.id)
+    const url = `/api/outgoing-drafts/${encodeURIComponent(draftId.value)}/send`
+    if (undo.enabled.value) {
+      await undo.submit(url, confirmed, { kind: 'message', target: confirmed.id, subject: subject.value })
+    } else {
+      const result = await $fetch<{ id: string }>(url, { method: 'POST', body: confirmed })
+      if (draftId.value === confirmed.id) emit('sent', result.id)
+    }
+    if (draftId.value !== confirmed.id) return
     emit('update:open', false)
     reset()
   } catch (cause) {
@@ -696,10 +704,13 @@ async function confirmDiscardDraft() {
 }
 
 async function closeComposer() {
-  if (sending.value) return
-  if (draftStatus.value !== 'sending' && !await saveDraft()) return
+  if (sending.value || loading.value || uploading.value || discarding.value) return false
+  if (draftStatus.value !== 'sending' && !await saveDraft()) return false
   emit('update:open', false)
+  return true
 }
+
+defineExpose({ closeComposer })
 
 async function openDrafts() {
   if (sending.value || loading.value) return
