@@ -35,7 +35,7 @@ function fixture(t: TestContext) {
       VALUES ('other','legacy-courrier-workspace','legacy-domain-verbatims.cc','${other}','now');
     INSERT INTO messages (id,message_id,envelope_from,envelope_to,sender_address,subject,received_at,
       raw_object_key,mailbox_domain,folder,is_outgoing,screener_state)
-      VALUES ('sent','${parent}','${local}','${remote}','${local}','Confirmation','now',
+      VALUES ('sent','${parent}','${local}','${remote}','${local}','Confirmation','2025-01-01T10:00:00Z',
         'sent.eml','verbatims.cc','Imbox',1,'cleared');
   `)
   const env = { DB: new ConcurrentD1(true, false, sqlite), MAIL_STORE: new MemoryR2() } as unknown as MailStorageBindings
@@ -199,4 +199,54 @@ test('explicit classification and blocking still take priority', async t => {
   sqlite.prepare("INSERT INTO blocked_senders(mailbox_domain,sender_address,created_at) VALUES ('verbatims.cc',?,'now')").run(remote)
   assert.equal(await receive(mime('blocked')), true)
   assert.equal(folder('blocked'), undefined)
+})
+
+test('full thread excludes screened replies and their links until explicitly classified', async t => {
+  const { sqlite, receive, env } = fixture(t)
+  const user = { id: crypto.randomUUID(), activeWorkspaceId: 'legacy-courrier-workspace' }
+  sqlite.exec(`
+    INSERT INTO users (id,email,created_at,updated_at) VALUES ('${user.id}','owner@example.test','now','now');
+    INSERT INTO workspace_memberships (id,workspace_id,user_id,role,created_at)
+      VALUES ('member','${user.activeWorkspaceId}','${user.id}','owner','now');
+    INSERT INTO mailbox_access_grants (workspace_id,mailbox_id,user_id,created_at)
+      SELECT workspace_id,id,'${user.id}','now' FROM mailboxes WHERE address='${local}';
+  `)
+  Object.assign(globalThis, {
+    defineEventHandler: (handler: unknown) => handler,
+    getQuery: (event: { query: unknown }) => event.query,
+    getRouterParam: (event: { params: Record<string, string> }, key: string) => event.params[key],
+    readBody: async (event: { body: unknown }) => event.body,
+  })
+  const messages = (await import('../server/api/messages.get.ts')).default
+  const classify = (await import('../server/api/messages/[id]/folder.patch.ts')).default
+  const context = { accountUser: user, cloudflare: { env } }
+  const list = (query = {}) => messages({ context, query } as never)
+  const read = (threadId: string, fullThread = 'true') => list({ threadId, includeBody: 'true', fullThread })
+
+  await receive(mime('good', { subject: 'Verified' }))
+  await receive(mime('pending', { subject: 'Held', authResult: '' }))
+  await receive(mime('hidden', { subject: 'Other mailbox', authResult: '' }), other)
+  // An accepted reply to the held message must not bridge it to the original.
+  await receive(mime('child', { subject: 'Separate', link: 'In-Reply-To: <pending@example.net>' }))
+  sqlite.exec("UPDATE messages SET folder = 'Imbox' WHERE subject = 'Separate'")
+  const index = await list()
+  const original = index.find(item => item.id === 'sent')!
+  const held = index.find(item => item.subject === 'Held')!
+  assert.equal(held.folder, 'Screener')
+  assert.equal(index.length, 4)
+  assert.deepEqual(index.filter(item => item.conversationId === original.conversationId)
+    .map(item => item.subject).sort(), ['Confirmation', 'Verified'])
+  assert.deepEqual((await read(held.threadId)).map(item => item.subject), ['Held'])
+
+  for (const status of ['cleared', 'blocked', 'pending']) {
+    sqlite.prepare('UPDATE messages SET screener_state=? WHERE id=?').run(status, held.id)
+    assert.deepEqual((await read(original.threadId)).map(item => item.subject).sort(), ['Confirmation', 'Verified'])
+  }
+
+  await classify({ context, params: { id: held.id }, body: { folder: 'Paper Trail' } } as never)
+  assert.deepEqual((await read(original.threadId, 'false')).map(item => item.subject).sort(), ['Confirmation', 'Verified'])
+  const full = await read(original.threadId, '1')
+  assert.deepEqual(full.map(item => item.subject).sort(), ['Confirmation', 'Held', 'Separate', 'Verified'])
+  assert.equal(full.find(item => item.id === held.id)?.body?.trim(), 'Bien reçu.')
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM sender_rules').get()?.n, 0)
 })

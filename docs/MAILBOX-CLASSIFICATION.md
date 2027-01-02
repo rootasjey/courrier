@@ -51,6 +51,11 @@ Après contrôle du blocage, Courrier privilégie l’état Set Aside ou Reply L
 de l’expéditeur, puis le dossier d’un envoi vérifié. Sinon le message rejoint le Screener. Si la référence est ambiguë,
 si la lecture du parent échoue ou si ce dernier a été mis à la corbeille, seule la règle explicite peut éviter le Screener.
 
+« Afficher le fil complet » réunit les messages classés dans différents dossiers, sans inclure les messages
+du Screener ni s’en servir pour relier deux fils. Écarter un message dans l’historique du Screener ne le classe pas.
+Après un déplacement vers Inbox, Feed ou Paper, le message peut rejoindre la conversation sans qu’une règle
+soit créée pour les futurs messages de l’expéditeur.
+
 ### Fiche expéditeur — vérification locale
 
 La fiche est accessible en cliquant sur l’adresse de l’expéditeur dans la vue d’un message. Elle affiche ses messages reçus, regroupés par domaine Courrier, avec leur boîte et leur date. Le choix d’une nouvelle destination applique la règle d’expéditeur et reclasse l’historique selon les comportements décrits ci-dessus ; Set Aside et Reply Later restent des files prioritaires. L’action peut être annulée pendant 20 secondes. Les groupes fusionnés restent atomiques et un groupe contenant plusieurs expéditeurs est refusé par l’API.
