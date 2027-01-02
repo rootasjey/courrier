@@ -44,7 +44,47 @@ Pour activer une nouvelle adresse, l’opérateur doit :
 3. Déclarer uniquement la boîte validée dans `mailbox_senders` avec son identifiant, l’espace, l’adresse exacte et le transport `correspondence`. Il n’existe pas de route utilisateur pour autoriser un domaine entier. Vérifier les accès individuels avant de choisir l’adresse principale.
 4. Tester sur une boîte contrôlée avec autorisation préalable. Contrôler le From réel, les résultats SPF/DKIM/DMARC, le classement de la copie et le fil de réponse. Si le transport ou le droit manque, l’identité doit être absente du sélecteur.
 
-Les tests utilisent des domaines fictifs, un transport simulé et une base isolée. `npm run test:email` vérifie le stockage et les envois simulés ; `npm run test:auth` couvre les droits via HTTP et le parcours de rédaction dans Chromium. Ils ne prouvent pas la délivrabilité externe.
+Les tests utilisent un transport simulé et une base isolée. `npm run test:email` vérifie le stockage et les envois simulés ; `npm run test:auth` couvre les droits via HTTP et le parcours de rédaction dans Chromium. Ils ne prouvent pas la délivrabilité externe.
+
+### Test de livraison entre deux boîtes contrôlées
+
+Le binding temporaire `CORRESPONDENCE_TEST` ne sert qu’à vérifier le trajet entre
+`hello@courrier.day` et `jeremie@corpinot.cc`. Cloudflare limite séparément les
+[expéditeurs et les destinataires](https://developers.cloudflare.com/email-service/configuration/send-bindings/).
+Le serveur exige en plus que chaque destinataire (À, Cc et Cci) soit l’autre boîte.
+Il vérifie le brouillon avant sa réservation et juste avant la remise au fournisseur.
+Un refus local laisse le brouillon modifiable. Si la remise est incertaine, ne pas réessayer automatiquement.
+
+**Désactivé par défaut.** Sans le secret Worker `COURRIER_DELIVERY_TEST_OWNER_ID`,
+le binding de test est inerte, même si les deux identités existent déjà dans D1.
+Le déploiement ne crée aucune autorisation. La preview n’a pas ce binding.
+`remote: false` concerne uniquement le développement local.
+
+1. **Préparer après accord.** Vérifier que le secret est absent, puis contrôler la version,
+   les deux listes Cloudflare, les accès et les éventuelles redirections de réception.
+   Si les deux identités sont absentes, appliquer [le script opérateur](../scripts/lib/provision-correspondence-test.sql)
+   à la base prévue, hors migrations. Il ajoute les deux lignes ou aucune. En cas d’état
+   partiel ou inattendu, s’arrêter et vérifier les identités sans élargir les accès.
+2. **Activer séparément.** Après validation, définir ce secret sur le seul Worker visé
+   avec l’UUID du compte Courrier autorisé, jamais son adresse e-mail. Ne pas le versionner.
+   Le serveur vérifie à chaque sélection et avant remise que ce compte est administrateur
+   de plateforme, propriétaire des deux espaces et seul titulaire d’un accès actif aux deux
+   boîtes. Une identité manquante, un accès supplémentaire ou un secret invalide bloque
+   l’essai, sans repli sur le pilote.
+3. **Vérifier après rechargement.** Tant que le secret est présent, l’éditeur ne propose
+   que la boîte de test de l’espace courant à ce compte, et aucune aux autres utilisateurs.
+   Le réglage de l’adresse principale est verrouillé. Écrire et Transférer proposent
+   l’adresse temporaire sans changer le défaut enregistré. Un ancien brouillon ne change
+   jamais d’expéditeur automatiquement. Les invitations, réinitialisations et transferts
+   automatiques à réception n’utilisent pas ce circuit.
+4. **Tester après validation du message et de la destination.** Envoyer un message sans
+   données sensibles, puis vérifier sa réception, son authentification et le fil de réponse.
+5. **Arrêter.** Supprimer le secret (ne pas le laisser vide), puis vérifier le retour
+   des choix et du défaut précédents. Les lignes D1 ne suffisent pas à réactiver le test.
+   Avant de retirer ces lignes, contrôler leurs identifiants, leur provenance et leur usage.
+
+L’ouverture à d’autres destinataires nécessite une décision et un déploiement séparés :
+conserver la liste d’expéditeurs et les contrôles D1. Le test ne valide pas les usages non transactionnels.
 
 ## Notifications de compte
 

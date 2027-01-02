@@ -98,6 +98,7 @@
   },
   "workspace": {
     "primarySender": "Adresse d’envoi principale",
+    "primarySenderLocked": "Pendant le test de livraison, ton adresse principale reste inchangée. Tu pourras la modifier à la fin du test.",
     "primarySenderHint": "Pour les nouveaux messages de cet espace. Les réponses privilégient l’adresse qui a reçu le message.",
     "noSender": "Aucune de tes boîtes n’est encore autorisée à envoyer des messages.",
     "saveSender": "Définir par défaut",

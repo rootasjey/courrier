@@ -54,6 +54,12 @@
 		{
 			"name": "ACCOUNT_EMAIL",
 			"allowed_sender_addresses": ["hello@courrier.day"]
+		},
+		{
+			"name": "CORRESPONDENCE_TEST",
+			"allowed_sender_addresses": ["hello@courrier.day", "jeremie@corpinot.cc"],
+			"allowed_destination_addresses": ["hello@courrier.day", "jeremie@corpinot.cc"],
+			"remote": false
 		}
 	],
 	"previews": {

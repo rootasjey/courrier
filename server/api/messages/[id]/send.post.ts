@@ -4,7 +4,7 @@ import type { MailStorageBindings } from '../../../utils/mail-store'
 import { keepSetAsideThread } from '../../../utils/keep-set-aside-thread'
 import { clearReplyLaterThread } from '../../../utils/reply-later-thread'
 import { getWorkspaceUserFromContext, workspaceMessageScope, workspaceReplyDraftScope } from '../../../utils/account-auth'
-import { assertProviderReceipt, confirmedSender, type SenderConfirmation } from '../../../utils/sender-identities'
+import { assertProviderReceipt, confirmedDelivery, isDefiniteRefusal, type SenderConfirmation } from '../../../utils/sender-identities'
 
 type ReplyRow = {
   draft_id: string
@@ -117,7 +117,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 409, statusMessage: 'L’identifiant de conversation ne permet pas de produire une réponse fiable.' })
   }
 
-  const sender = await confirmedSender(bindings, user, selection, row.mailbox_domain)
+  const sender = await confirmedDelivery(bindings, user, selection, [row.to_address], row.mailbox_domain)
   const pending = await reserveSend(bindings, user, {
     kind: 'reply', draftId: row.draft_id, targetId: messageId,
     sender, delayed: selection.delayed,
@@ -177,7 +177,7 @@ export async function deliverReply(
     throw createError({ statusCode: 400, statusMessage: 'Écris un message avant de l’envoyer.' })
   }
 
-  const current = await confirmedSender(bindings, user, selection, row.mailbox_domain).catch(async (error) => {
+  const current = await confirmedDelivery(bindings, user, selection, [row.to_address], row.mailbox_domain).catch(async (error) => {
     await releaseReply()
     throw error
   })
@@ -197,8 +197,7 @@ export async function deliverReply(
     assertProviderReceipt(result)
   } catch (error) {
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : ''
-    const refused = current.transport === 'pilot' && code
-      && !['E_INTERNAL_SERVER_ERROR', 'E_RATE_LIMIT_EXCEEDED', 'E_DELIVERY_FAILED'].includes(code)
+    const refused = isDefiniteRefusal(bindings, current, code)
     if (refused) await releaseReply()
     throw createError({
       statusCode: code ? 502 : 503,

@@ -6,19 +6,31 @@ type SenderRow = SenderIdentity & {
   domain: string
   transport: 'pilot' | 'correspondence'
   is_primary: number
+  trial?: true
 }
 
-// A separate service binding is required for person-to-person correspondence.
+// The temporary delivery test is stricter than two independent Cloudflare
+// allowlists: each sender may only reach the other controlled mailbox.
+function testRecipient(address: string) {
+  if (address === 'hello@courrier.day') return 'jeremie@corpinot.cc'
+  if (address === 'jeremie@corpinot.cc') return 'hello@courrier.day'
+}
+
 // EMAIL is restricted to the original pilot. ACCOUNT_EMAIL is not a mailbox.
 function transportFor(env: MailStorageBindings, workspaceId: string, row: SenderRow) {
+  // An explicit trial replaces the editor's transports, never the account
+  // notification or inbound forwarding bindings. An incomplete setup fails closed.
+  if (env.COURRIER_DELIVERY_TEST_OWNER_ID !== undefined) {
+    return row.transport === 'correspondence' && testRecipient(row.address) ? env.CORRESPONDENCE_TEST : undefined
+  }
   if (row.transport === 'pilot' && workspaceId === 'legacy-courrier-workspace'
     && row.address === 'courrier-test@verbatims.cc') return env.EMAIL
-  if (row.transport === 'correspondence' && row.address !== 'courrier-test@verbatims.cc') {
+  if (!env.CORRESPONDENCE_TEST && row.transport === 'correspondence' && row.address !== 'courrier-test@verbatims.cc') {
     return env.CORRESPONDENCE
   }
 }
 
-export const eligibleSenderScope = `
+const activeSenderScope = `
   FROM mailbox_senders ms
   JOIN mailboxes mb ON mb.id = ms.mailbox_id AND mb.workspace_id = ms.workspace_id
     AND lower(ms.address) = lower(mb.address)
@@ -31,11 +43,51 @@ export const eligibleSenderScope = `
     AND wm.status = 'active'
   JOIN users u ON u.id = g.user_id AND u.status = 'active'
   JOIN role_permissions rp ON rp.role = wm.role AND rp.permission = 'mail.send'
-  WHERE ms.workspace_id = ? AND g.user_id = ? AND mb.status = 'active'
+  WHERE mb.status = 'active'
     AND mb.archived_at IS NULL AND mb.deletion_started_at IS NULL
 `
 
+export const eligibleSenderScope = `
+  ${activeSenderScope}
+    AND ms.workspace_id = ? AND g.user_id = ?
+`
+
+async function trialSenders(env: MailStorageBindings, user: AccountUser): Promise<SenderRow[]> {
+  const ownerId = env.COURRIER_DELIVERY_TEST_OWNER_ID
+  if (!ownerId || ownerId !== user.id || typeof env.CORRESPONDENCE_TEST?.send !== 'function') return []
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(ownerId)) return []
+
+  // Check both ends in a single D1 snapshot, even for replies and queued sends.
+  // No read grant to another user may silently turn this into a shared test.
+  const { results } = await env.DB.prepare(`
+    SELECT mb.id, lower(mb.address) AS address, lower(wd.domain) AS domain,
+      ms.transport, ms.workspace_id, EXISTS (SELECT 1 FROM workspace_primary_senders p
+        WHERE p.workspace_id = ms.workspace_id AND p.mailbox_id = ms.mailbox_id) AS is_primary
+    ${activeSenderScope}
+      AND ms.transport = 'correspondence' AND g.user_id = ? AND wm.role = 'owner'
+      AND EXISTS (SELECT 1 FROM platform_admins a WHERE a.user_id = g.user_id)
+      AND NOT EXISTS (
+        SELECT 1 FROM mailbox_access_grants other
+        WHERE other.workspace_id = g.workspace_id AND other.mailbox_id = g.mailbox_id
+          AND other.user_id <> g.user_id AND other.status = 'active'
+      )
+      AND (
+        (mb.address = 'hello@courrier.day' AND wd.domain = 'courrier.day' AND w.name = 'Courrier')
+        OR (mb.address = 'jeremie@corpinot.cc' AND wd.domain = 'corpinot.cc' AND w.id = 'legacy-courrier-workspace')
+      )
+  `).bind(ownerId).all<SenderRow & { workspace_id: string }>()
+
+  const [first, second] = results
+  if (results.length !== 2 || !first || !second || first.workspace_id === second.workspace_id) return []
+  const local = results.find(row => row.workspace_id === user.activeWorkspaceId)
+  if (!local) return []
+  const { id, address, domain, transport, is_primary } = local
+  return [{ id, address, domain, transport, is_primary, trial: true }]
+}
+
 export async function allowedSenders(env: MailStorageBindings, user: AccountUser) {
+  if (env.COURRIER_DELIVERY_TEST_OWNER_ID !== undefined) return trialSenders(env, user)
+
   const { results } = await env.DB.prepare(`
     SELECT mb.id, lower(mb.address) AS address, lower(wd.domain) AS domain, ms.transport,
       EXISTS (SELECT 1 FROM workspace_primary_senders p
@@ -54,12 +106,16 @@ export function senderOptions(rows: SenderRow[], reply?: { address: string, doma
   // address when the original mailbox cannot send, even for a hidden copy.
   const available = reply ? rows.filter(row => row.domain === reply.domain.toLowerCase()) : rows
   const primaryId = available.find(row => row.is_primary)?.id ?? null
+  // New messages and forwards can autosave without promoting a temporary
+  // identity to the workspace default. Existing drafts keep their own sender.
+  const trial = available.length === 1 && available[0]?.trial ? available[0] : null
   return {
     senders: available.map(({ id, address }) => ({ id, address })),
+    ...(trial ? { primaryLocked: true } : {}),
     primaryId,
     suggestedId: reply
       ? available.find(row => row.address === reply.address.trim().toLowerCase())?.id ?? null
-      : primaryId,
+      : trial?.id ?? primaryId,
   }
 }
 
@@ -106,4 +162,33 @@ export async function confirmedSender(env: MailStorageBindings, user: AccountUse
     throw createError({ statusCode: 409, statusMessage: 'L’adresse d’envoi a changé. Recharge le brouillon.' })
   }
   return { ...sender, revision: body.revision }
+}
+
+export function assertTestRecipients(env: MailStorageBindings, sender: SenderRow, recipients: string[]) {
+  if (!env.CORRESPONDENCE_TEST || sender.transport !== 'correspondence') return
+
+  const target = testRecipient(sender.address)
+  if (!target || !recipients.length || recipients.some(address => address.toLowerCase() !== target)) {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'Envoi de test limité à l’autre adresse autorisée. Vérifie les champs À, Cc et Cci.',
+    })
+  }
+}
+
+// Use the envelope read from D1, never a recipient list from the confirmation.
+export async function confirmedDelivery(
+  env: MailStorageBindings, user: AccountUser, body: SenderConfirmation | undefined,
+  recipients: string[], domain?: string,
+) {
+  const sender = await confirmedSender(env, user, body, domain)
+  assertTestRecipients(env, sender, recipients)
+  return sender
+}
+
+export function isDefiniteRefusal(env: MailStorageBindings, sender: SenderRow, code: string) {
+  if (sender.transport === 'pilot') {
+    return !!code && !['E_INTERNAL_SERVER_ERROR', 'E_RATE_LIMIT_EXCEEDED', 'E_DELIVERY_FAILED'].includes(code)
+  }
+  return !!env.CORRESPONDENCE_TEST && ['E_RECIPIENT_NOT_ALLOWED', 'E_SENDER_NOT_VERIFIED'].includes(code)
 }

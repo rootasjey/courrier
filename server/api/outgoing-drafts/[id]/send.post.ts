@@ -5,7 +5,14 @@ import { normalizeDraftRecipients, type OutgoingDraftAttachment } from '../../..
 import { estimateOutgoingEmailBytes, OUTBOUND_MESSAGE_BUDGET_BYTES } from '../../../../shared/utils/outgoing-email-size'
 import { getWorkspaceUserFromContext, workspaceOutgoingDraftScope } from '../../../utils/account-auth'
 import { extractAttachmentText, isTextExtractableAttachment } from '../../../utils/attachment-text'
-import { assertProviderReceipt, confirmedSender, type SenderConfirmation } from '../../../utils/sender-identities'
+import {
+  assertProviderReceipt,
+  assertTestRecipients,
+  confirmedDelivery,
+  confirmedSender,
+  isDefiniteRefusal,
+  type SenderConfirmation,
+} from '../../../utils/sender-identities'
 
 type DraftRow = {
   id: string
@@ -120,6 +127,7 @@ export default defineEventHandler(async (event) => {
   if (!recipients) throw createError({ statusCode: 400, statusMessage: 'Ajoute au moins une adresse valide dans le champ À.' })
   if (!ccRecipients || !bccRecipients) throw createError({ statusCode: 400, statusMessage: 'Vérifie les adresses des champs Cc et Cci.' })
   if (recipients.length + ccRecipients.length + bccRecipients.length > 50) throw createError({ statusCode: 400, statusMessage: 'Un message ne peut pas dépasser 50 destinataires au total.' })
+  assertTestRecipients(bindings, sender, [...recipients, ...ccRecipients, ...bccRecipients])
   if (!draft.text_body.trim() && !/<(?:img)\b/i.test(draft.html_body)) {
     const hasAttachments = await bindings.DB.prepare(`
       SELECT 1 AS present FROM outgoing_draft_attachments WHERE draft_id = ?
@@ -258,7 +266,7 @@ export async function deliverMessage(
   `).bind(id, senderMailboxId, sender.revision, user.activeWorkspaceId).first()
   if (!accessible) throw createError({ statusCode: 403, statusMessage: 'Ce brouillon n’est plus disponible.' })
 
-  const current = await confirmedSender(bindings, user, selection).catch(async (error) => {
+  const current = await confirmedDelivery(bindings, user, selection, envelopeRecipients).catch(async (error) => {
     await resetDraft().run()
     throw error
   })
@@ -283,8 +291,7 @@ export async function deliverMessage(
     assertProviderReceipt(result)
   } catch (error) {
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : ''
-    const refused = current.transport === 'pilot' && code
-      && !['E_INTERNAL_SERVER_ERROR', 'E_RATE_LIMIT_EXCEEDED', 'E_DELIVERY_FAILED'].includes(code)
+    const refused = isDefiniteRefusal(bindings, current, code)
     if (refused) {
       await resetDraft().run()
     }

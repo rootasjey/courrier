@@ -98,6 +98,7 @@
   },
   "workspace": {
     "primarySender": "Default sender address",
+    "primarySenderLocked": "Your default sender stays unchanged during the delivery test. You can change it once the test ends.",
     "primarySenderHint": "For new messages in this workspace. Replies prefer the address that received the message.",
     "noSender": "None of your mailboxes can send messages yet.",
     "saveSender": "Set as default",
