@@ -57,7 +57,13 @@ function fixture(t: TestContext) {
   }
   const folder = (id: string) => sqlite.prepare('SELECT folder FROM messages WHERE rfc_message_id=?')
     .get('<' + id + '@example.net>')?.folder
-  return { sqlite, receive, rows, folder, env }
+  function state(id: string) {
+    const row = sqlite.prepare('SELECT folder, is_set_aside, is_reply_later FROM messages WHERE rfc_message_id=?')
+      .get('<' + id + '@example.net>')
+    assert.ok(row)
+    return [row.folder, row.is_set_aside, row.is_reply_later]
+  }
+  return { sqlite, receive, rows, folder, state, env }
 }
 
 test('verified reply joins its outbound thread, without admitting the next independent message', async t => {
@@ -104,7 +110,8 @@ test('only the nearest parent, exact recipient and actual delivery mailbox quali
 test('only the first MX result counts, including folded fields, nested comments and quoted properties', async t => {
   const { receive, folder } = fixture(t)
   for (const [id, authResult] of [
-    ['minimal', 'Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass'],
+    ['minimal', 'Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.net'],
+    ['signed', auth.replace('spf=pass', 'spf=none')],
     ['folded', auth + '\r\nAuthentication-Results: mx.cloudflare.net; dmarc=fail'],
     ['quoted', 'Authentication-Results: mx.cloudflare.net; dkim=pass reason="a; b"; DMARC=pass (a (b)) header.from="EXAMPLE.NET"'],
   ] as const) {
@@ -120,6 +127,9 @@ test('unverified or ambiguous From and authentication results stay in the Screen
     { authResult: auth.replace('dmarc=pass', 'dmarc=fail') + '\r\n' + auth },
     { authResult: 'Authentication-Results: other.test; dmarc=pass\r\n' + auth },
     { authResult: 'Authentication-Results: mx.cloudflare.net; dkim=pass; spf=pass' },
+    { authResult: 'Authentication-Results: mx.cloudflare.net; dkim=pass header.from=example.net; dmarc=pass' },
+    { authResult: 'Authentication-Results: mx.cloudflare.net; dmarc=pass (header.from=example.net)' },
+    { authResult: auth + ' header.from=example.net' },
     { authResult: 'Authentication-Results: mx.cloudflare.net; dmarc=fail (x; dmarc=pass)' },
     { authResult: 'Authentication-Results: mx.cloudflare.net; dkim=pass reason="x; dmarc=pass"' },
     { authResult: 'Authentication-Results: mx.cloudflare.net; dmarc=pass; dmarc=fail' },
@@ -136,15 +146,49 @@ test('unverified or ambiguous From and authentication results stay in the Screen
   assert.equal(folder('imported'), 'Screener')
 })
 
+for (const mode of ['set_aside', 'reply_later'] as const) {
+  test(mode + ': only a verified participant inherits priority, otherwise apply the rule or screen', async t => {
+    const { sqlite, receive, state } = fixture(t)
+    const source = mode === 'set_aside' ? 'Imbox' : 'Paper Trail'
+    const priority = mode === 'set_aside' ? [source, 1, 0] : [source, 0, 1]
+    sqlite.prepare("UPDATE messages SET is_" + mode + "=1, folder=? WHERE id='sent'").run(source)
+
+    await receive(mime('unverified', { authResult: '' }))
+    await receive(mime('mismatch', { from: 'someone@example.net' }))
+    await receive(mime('sibling'), other)
+    await receive(mime('ancestor', { link: 'In-Reply-To: <missing@example.net>\r\nReferences: ' + parent }))
+    await receive(mime('no-domain', { authResult: 'Authentication-Results: mx.cloudflare.net; dmarc=pass' }))
+    for (const id of ['unverified', 'mismatch', 'sibling', 'ancestor', 'no-domain']) {
+      assert.deepEqual(state(id), ['Screener', 0, 0], id)
+    }
+
+    sqlite.prepare("INSERT INTO sender_rules(mailbox_domain,sender_address,folder,created_at,updated_at) VALUES ('verbatims.cc',?,'The Feed','now','now')").run(remote)
+    await receive(mime('ruled', { authResult: auth.replace('dmarc=pass', 'dmarc=fail') }))
+    assert.deepEqual(state('ruled'), ['The Feed', 0, 0])
+    await receive(mime('verified'))
+    assert.deepEqual(state('verified'), priority)
+
+    // The participant follows up on their own incoming message, not our sent copy.
+    const link = 'References: ' + parent + ' <verified@example.net>'
+    await receive(mime('followup', { link }))
+    await receive(mime('stranger', { link, from: 'someone@example.net' }))
+    await receive(mime('unverified-followup', { link, authResult: '' }))
+    assert.deepEqual(state('followup'), priority)
+    assert.deepEqual(state('stranger'), ['Screener', 0, 0])
+    assert.deepEqual(state('unverified-followup'), ['The Feed', 0, 0])
+  })
+}
+
 test('the classification uses the state of the sent copy at insert time', async t => {
-  const { sqlite, receive, folder, env } = fixture(t)
+  const { sqlite, receive, state, env } = fixture(t)
+  sqlite.exec("UPDATE messages SET is_set_aside=1 WHERE id='sent'")
   const put = env.MAIL_STORE.put.bind(env.MAIL_STORE)
   t.mock.method(env.MAIL_STORE, 'put', async (key: string, value: ArrayBuffer) => {
     sqlite.exec("UPDATE messages SET trashed_at='now' WHERE id='sent'")
     return put(key, value)
   })
   await receive(mime('late-trash'))
-  assert.equal(folder('late-trash'), 'Screener')
+  assert.deepEqual(state('late-trash'), ['Screener', 0, 0])
 })
 
 test('explicit classification and blocking still take priority', async t => {

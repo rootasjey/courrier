@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { handleIncomingEmail } from '../server/utils/email-handler.ts'
-import { ConcurrentD1, MemoryR2, makeBindings, makeMessage, rawEmail } from './fixtures/inbound-deliveries.ts'
+import { ConcurrentD1, MemoryR2, makeBindings, makeMessage, rawEmail, storeVerifiedReply } from './fixtures/inbound-deliveries.ts'
 import { getThreadGrouping, threadDeliveryColumns, type ThreadableMessage } from '../server/utils/threading.ts'
 import { storeIncomingEmail } from '../server/utils/mail-store.ts'
 import { createHash } from 'node:crypto'
@@ -155,8 +155,8 @@ test('les réponses et les changements de statut suivent uniquement leur boîte'
     const b = await receive(db, r2, second, raw)
     db.sqlite.exec("UPDATE messages SET folder = 'Imbox'")
     db.sqlite.prepare("UPDATE messages SET is_set_aside=1 WHERE id=?").run(a.id)
-    const aReply = await receive(db, r2, first, reply)
-    const bReply = await receive(db, r2, second, reply)
+    const aReply = await storeVerifiedReply(reply, first, makeBindings(db, r2))
+    const bReply = await storeVerifiedReply(reply, second, makeBindings(db, r2))
     assert.equal(db.sqlite.prepare("SELECT is_set_aside FROM messages WHERE id=?").get(aReply.id)?.is_set_aside, 1)
     assert.equal(db.sqlite.prepare("SELECT is_set_aside FROM messages WHERE id=?").get(bReply.id)?.is_set_aside, 0)
     db.sqlite.exec("UPDATE messages SET folder = 'Imbox'")

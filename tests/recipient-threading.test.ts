@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ConcurrentD1, MemoryR2, rawEmail } from './fixtures/inbound-deliveries.ts'
+import { ConcurrentD1, MemoryR2, rawEmail, storeVerifiedReply } from './fixtures/inbound-deliveries.ts'
 import { storeIncomingEmail, type MailStorageBindings } from '../server/utils/mail-store.ts'
 import { getThreadGrouping, threadDeliveryColumns, type ThreadableMessage } from '../server/utils/threading.ts'
 
@@ -92,8 +92,7 @@ test('une réponse envoyée depuis une autre identité ne modifie que la copie s
       'Message-ID: ' + wireId,
       'Message-ID: <return@example.org>\r\nIn-Reply-To: <out@example.org>\r\nReferences: ' + wireId + ' <out@example.org>',
     )
-    const receive = (to: string) => storeIncomingEmail(new TextEncoder().encode(followup).buffer,
-      { from: 'jules@example.net', to }, env as unknown as MailStorageBindings)
+    const receive = (to: string) => storeVerifiedReply(followup, to, env as unknown as MailStorageBindings)
     const incoming = await receive(primary)
     const copied = await receive(secondary)
     assert.equal(status.get(incoming.id)?.is_set_aside, 1)
@@ -147,11 +146,8 @@ test('une réponse sans References reprend les états de la boîte qui a envoyé
         'verbatims.cc', 'Imbox', 1, 1, 1)
     `).run(primary)
     const raw = rawEmail('Retour').replace('Subject:', 'In-Reply-To: <sent@example.org>\r\nSubject:')
-    const receive = (to: string) => storeIncomingEmail(
-      new TextEncoder().encode(raw).buffer, { from: 'jules@example.net', to }, env,
-    )
-    const a = await receive(primary)
-    const b = await receive(secondary)
+    const a = await storeVerifiedReply(raw, primary, env)
+    const b = await storeVerifiedReply(raw, secondary, env)
     const state = db.sqlite.prepare('SELECT folder, is_set_aside, is_reply_later FROM messages WHERE id = ?')
     assert.deepEqual({ ...state.get(a.id) }, { folder: 'Imbox', is_set_aside: 1, is_reply_later: 1 })
     assert.deepEqual({ ...state.get(b.id) }, { folder: 'Screener', is_set_aside: 0, is_reply_later: 0 })

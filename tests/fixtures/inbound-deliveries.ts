@@ -1,6 +1,18 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import type { MailStorageBindings } from '../../server/utils/mail-store.ts'
+import { parseIncomingEmail, storeIncomingEmail, type MailStorageBindings } from '../../server/utils/mail-store.ts'
+import { verifiedReplyParent } from '../../server/utils/verified-reply.ts'
+
+// Model the MX-to-storage handoff for the existing example.net fixtures.
+export async function storeVerifiedReply(raw: string, to: string, env: MailStorageBindings) {
+  const auth = 'Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.net'
+  const bytes = new TextEncoder().encode(auth + '\r\n' + raw).buffer
+  const parsed = await parseIncomingEmail(bytes)
+  const parent = verifiedReplyParent(parsed)
+  if (!parent || !parsed.from?.address) throw new Error('Expected an authenticated example.net reply')
+
+  return storeIncomingEmail(bytes, { from: parsed.from.address, to, verifiedReplyParent: parent }, env, parsed)
+}
 
 type BoundStatement = {
   sql: string

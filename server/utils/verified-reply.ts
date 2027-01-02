@@ -58,6 +58,8 @@ function cloudflareDmarcPass(value: string, domain: string) {
         hasFrom = true
       }
     }
+    // The aligned domain must be explicit on the DMARC result itself.
+    if (dmarc && !hasFrom) return false
   }
   return passed
 }
@@ -65,7 +67,7 @@ function cloudflareDmarcPass(value: string, domain: string) {
 const messageId = /^<[^<>\s@]+@[^<>\s@]+>$/
 
 // This identifies a candidate, not an authorization. The insert also checks
-// the exact sender against the actual outbound recipients in the local mailbox.
+// the sender against the participants in the local delivery.
 export function verifiedReplyParent(parsed: Email): string | null {
   if (!parsed.inReplyTo && !parsed.references) return null
   const headers = parsed.headers

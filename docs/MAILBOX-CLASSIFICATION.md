@@ -24,26 +24,32 @@ Ces destinations décrivent le classement de Courrier. Le filtre anti-spam reste
 | Déplacement ponctuel d’un message | Distinguer « déplacer ce message » de « classer cet expéditeur », qui modifie la règle et re-classe tout son historique. |
 | Conversation manuellement fusionnée | Depuis la conversation, seul le déplacement du groupe est proposé ; il ne modifie pas les règles des expéditeurs. Le déplacement isolé d’un message est refusé. Le reclassement d’un expéditeur se gère séparément : un groupe homogène suit la règle et conserve sa fusion, y compris après annulation ; un groupe contenant plusieurs expéditeurs ne peut pas être dispersé par cette action. Le cycle fusion/séparation a été vérifié localement et en production le 2 octobre 2026. |
 | Nouveau message d’un expéditeur connu | Appliquer sa règle explicite. Le routage direct vers Feed et Paper a été confirmé en production sur un second message de chaque expéditeur test. |
-| Réponse à une conversation mise dans Set Aside | Si `In-Reply-To` ou `References` relie le message à un fil Set Aside, l’ajouter à ce fil et le garder dans Set Aside, même si l’expéditeur a une règle Feed/Paper. Cela ne change pas la règle de l’expéditeur pour ses autres messages. Sans en-têtes RFC valides qui l’y relient, le message suit sa règle normale. Si la recherche du fil échoue, le garder visible dans Inbox plutôt que de le classer à tort dans Feed/Paper ; il n’est pas marqué Set Aside. Les scénarios de réponse liée, message indépendant et panne de recherche sont vérifiés localement. |
+| Réponse à une conversation mise dans Set Aside | Une réponse vérifiée du même correspondant reste dans Set Aside, même si cet expéditeur a une règle Feed/Paper. Si la vérification ou la recherche du message d’origine échoue, appliquer la règle de l’expéditeur ou, à défaut, envoyer le message dans le Screener, sans le marquer Set Aside. |
 | Reclassement d’un expéditeur pendant que son fil est dans Set Aside | Set Aside reste prioritaire : les messages du fil et ses métadonnées de fusion restent dans Inbox. La règle change bien pour les messages indépendants et à venir. |
 | Remettre un fil dans sa boîte après Set Aside | Si tous les expéditeurs entrants du fil ont la même destination effective, déplacer le fil entier vers cette boîte. Une règle absente correspond à la boîte d’origine du fil. En cas de destinations contradictoires, ou si aucune règle ne s’applique, restaurer le fil dans sa boîte d’origine ; ne jamais le disperser. Aujourd’hui, Set Aside ne peut être activé que depuis Inbox, qui est donc cette boîte d’origine. |
-| Reply Later | File sans échéance, appliquée à toute la conversation ; le dossier d’origine est conservé et le fil est masqué de sa boîte principale. `L` ajoute ou retire la conversation de la file. Une réponse entrante liée par `In-Reply-To` ou `References` rejoint le fil sans le sortir de la file. Envoyer une réponse efface Reply Later pour tout le fil et renvoie vers son dossier d’origine. La règle d’un expéditeur ne reclasse pas un fil en attente ; il faut d’abord le retirer de Reply Later. Un fil ne peut pas être simultanément Reply Later et Set Aside. |
+| Reply Later | File sans échéance, appliquée à toute la conversation ; le dossier d’origine est conservé et le fil est masqué de sa boîte principale. `L` ajoute ou retire la conversation de la file. Seule une réponse vérifiée du même correspondant hérite de cet état. Envoyer une réponse efface Reply Later pour tout le fil et renvoie vers son dossier d’origine. La règle d’un expéditeur ne reclasse pas un fil en attente ; il faut d’abord le retirer de Reply Later. Un fil ne peut pas être simultanément Reply Later et Set Aside. |
 | Expéditeur bloqué | Bloquer l’adresse exacte et rejeter ses nouveaux messages dans le Worker avant stockage ou relais ; conserver les messages déjà reçus. Le blocage est distinct du classement en boîte. |
 | Clear all dans le Screener | Écarter les messages en attente sans bloquer leurs expéditeurs ni changer leurs règles. Ils restent consultables dans l’historique du Screener. |
 | Blocage par domaine ou motif | Non pris en charge ; à considérer séparément du blocage d’une adresse exacte et du filtre anti-spam. |
 
 La reclassification rétroactive est confirmée. Un déplacement ponctuel ne modifie pas la règle existante ; les prochains messages suivent donc toujours cette règle. Pour un expéditeur encore au Screener, déplacer un seul message ne valide pas les suivants : ils restent au Screener. L’interface affiche cette différence avant l’action. Une fusion manuelle est un classement atomique : pour agir sur une partie seulement, il faut d’abord séparer les fils. Sur `localhost:3004`, un fil synthétique de 2 messages et un autre de 3 ont été fusionnés, déplacés ensemble d’Inbox vers Feed puis remis dans Inbox, puis séparés. Les deux fils ont retrouvé leurs compteurs d’origine ; aucun identifiant de fusion ne subsiste. Les endpoints de déplacement isolé d’un message et de reclassement d’un expéditeur dans un groupe mixte ont répondu HTTP 409, sans mutation. Un second parcours avec deux fils du même expéditeur a confirmé que son reclassement conserve le groupe et que l’annulation restaure le dossier de la fusion ; la séparation a rendu les deux fils d’origine. Dossiers, règles et regroupements des données synthétiques de ce parcours ont été restaurés. Les migrations `0009` et `0010` sont appliquées en production. Après le déploiement de `712d5b7` (Workers version 33), deux fils synthétiques `[Courrier test fusion]` ont été réunis en une conversation de deux messages, puis séparés ; les deux fils d’origine sont revenus dans Inbox. Aucun autre message ni règle d’expéditeur n’a été modifié.
 
-### Réponses aux envois de Courrier
+### Classement des réponses vérifiées
 
 L’exception concerne les nouvelles livraisons reçues par le Worker, pas les imports ni les messages déjà classés.
-Le serveur exige une seule adresse `From`, un résultat DMARC positif dans le premier champ
+Le serveur exige une seule adresse `From` et un résultat `dmarc=pass` dans le premier champ
 [`Authentication-Results` ajouté par Cloudflare](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/)
-et une référence directe au message envoyé (`In-Reply-To`, ou le dernier identifiant de `References` si ce champ manque).
-DMARC authentifie le domaine, pas la personne : Courrier vérifie aussi que cette adresse figurait parmi les
-destinataires effectifs de l’envoi, que la réponse revient à la boîte expéditrice et que l’envoi n’est pas à la corbeille.
-L’objet ne sert jamais de preuve. Une référence ambiguë ou un résultat absent ne donne pas droit à cette exception.
-Le blocage, les états Set Aside et Reply Later, et les règles de classement conservent leur priorité.
+avec un `header.from` explicite qui correspond au domaine du `From` dans ce même résultat DMARC.
+DMARC authentifie un domaine, pas une personne. Courrier vérifie donc aussi la boîte de livraison et le correspondant
+du message directement cité (`In-Reply-To`, ou le dernier identifiant de `References` si ce champ manque).
+L’objet et les ancêtres plus anciens ne servent pas de preuve.
+
+- Si Courrier a envoyé le message cité, la réponse doit revenir à la boîte expéditrice et provenir d’un destinataire effectif.
+- Si Courrier l’a reçu, seul le même expéditeur dans la même boîte peut poursuivre un fil Set Aside ou Reply Later. Cela ne suffit pas pour un fil ordinaire.
+
+Après contrôle du blocage, Courrier privilégie l’état Set Aside ou Reply Later d’un parent vérifié, puis la règle
+de l’expéditeur, puis le dossier d’un envoi vérifié. Sinon le message rejoint le Screener. Si la référence est ambiguë,
+si la lecture du parent échoue ou si ce dernier a été mis à la corbeille, seule la règle explicite peut éviter le Screener.
 
 ### Fiche expéditeur — vérification locale
 

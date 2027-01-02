@@ -6,6 +6,7 @@ import { storeIncomingEmail } from '../server/utils/mail-store.ts'
 import type { MailStorageBindings } from '../server/utils/mail-store.ts'
 import { clearReplyLaterThread } from '../server/utils/reply-later-thread.ts'
 import { resolveSetAsideRestoreFolder } from '../server/utils/set-aside-restore.ts'
+import { storeVerifiedReply } from './fixtures/inbound-deliveries.ts'
 
 Object.assign(globalThis, {
   defineEventHandler: (handler: (event: unknown) => unknown) => handler,
@@ -40,10 +41,11 @@ type BoundStatement = {
 
 class TestD1 {
   private readonly sqlite = new DatabaseSync(':memory:')
-  private readonly failSetAsideLookup: boolean
+  private readonly failReplyLookup: boolean
+  replyLookupFailures = 0
 
-  constructor(failSetAsideLookup = false) {
-    this.failSetAsideLookup = failSetAsideLookup
+  constructor(failReplyLookup = false) {
+    this.failReplyLookup = failReplyLookup
     this.sqlite.exec(`
       PRAGMA foreign_keys = ON;
       CREATE TABLE workspaces (
@@ -167,8 +169,9 @@ class TestD1 {
         return statement
       },
       async first<T>() {
-        if (thisD1.failSetAsideLookup && sql.includes('SELECT folder, is_set_aside, is_reply_later FROM (')) {
-          throw new Error('lookup Set Aside indisponible')
+        if (thisD1.failReplyLookup && sql.includes('SELECT id AS parent_id')) {
+          thisD1.replyLookupFailures++
+          throw new Error('Lecture du parent indisponible')
         }
         return thisD1.sqlite.prepare(sql).get(...statement.values as never[]) as T | undefined ?? null
       },
@@ -365,13 +368,13 @@ test('une réponse à un fil Set Aside reste dans ce fil malgré une règle Feed
   db.seedSetAsideMessage()
 
   try {
-    const result = await storeIncomingEmail(
-      new TextEncoder().encode(rawEmail(
+    const result = await storeVerifiedReply(
+      rawEmail(
         'reply-to-parked',
         'Réponse liée au fil mis de côté.',
         'In-Reply-To: <parked-original@example.net>',
-      )).buffer,
-      { from: 'sender@example.net', to: 'courrier-test@verbatims.cc' },
+      ),
+      'courrier-test@verbatims.cc',
       bindings(db),
     )
 
@@ -398,22 +401,46 @@ test('un message indépendant du même expéditeur suit sa règle Feed', async (
   }
 })
 
-test('si la vérification Set Aside échoue, une réponse avec références reste visible dans Inbox', async () => {
+test('si la lecture du parent échoue, la règle de classement reste prioritaire', async () => {
   const db = new TestD1(true)
   db.seedSetAsideMessage()
 
   try {
-    const result = await storeIncomingEmail(
-      new TextEncoder().encode(rawEmail(
+    const result = await storeVerifiedReply(
+      rawEmail(
         'reply-lookup-failure',
-        'La réponse reste visible pendant l’indisponibilité de la vérification.',
+        'La réponse suit la règle de son expéditeur.',
         'In-Reply-To: <parked-original@example.net>',
-      )).buffer,
-      { from: 'sender@example.net', to: 'courrier-test@verbatims.cc' },
+      ),
+      'courrier-test@verbatims.cc',
       bindings(db),
     )
 
-    assert.deepEqual({ ...db.message(result.id) }, { folder: 'Imbox', is_set_aside: 0 })
+    assert.equal(db.replyLookupFailures, 1)
+    assert.deepEqual({ ...db.message(result.id) }, { folder: 'The Feed', is_set_aside: 0 })
+  } finally {
+    db.close()
+  }
+})
+
+test('sans règle, une erreur de lecture du parent ne dispense pas du Screener', async () => {
+  const db = new TestD1(true)
+  db.seedReplyLaterMessage()
+
+  try {
+    const result = await storeVerifiedReply(
+      rawEmail(
+        'reply-no-rule',
+        'La vérification ne doit pas ouvrir une exception.',
+        'In-Reply-To: <reply-later-original@example.net>',
+      ),
+      'courrier-test@verbatims.cc',
+      bindings(db),
+    )
+
+    assert.equal(db.replyLookupFailures, 1)
+    assert.deepEqual({ ...db.message(result.id) }, { folder: 'Screener', is_set_aside: 0 })
+    assert.equal(db.replyLaterFlags().find(row => row.id === result.id)?.is_reply_later, 0)
   } finally {
     db.close()
   }
@@ -424,13 +451,13 @@ test('une réponse entrante rejoint Reply Later et libérer le fil retire l’é
   db.seedReplyLaterMessage()
 
   try {
-    const result = await storeIncomingEmail(
-      new TextEncoder().encode(rawEmail(
+    const result = await storeVerifiedReply(
+      rawEmail(
         'reply-to-reply-later',
         'Réponse entrante synthétique.',
         'In-Reply-To: <reply-later-original@example.net>',
-      )).buffer,
-      { from: 'sender@example.net', to: 'courrier-test@verbatims.cc' },
+      ),
+      'courrier-test@verbatims.cc',
       bindings(db),
     )
 
