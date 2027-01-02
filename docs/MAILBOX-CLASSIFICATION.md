@@ -18,6 +18,7 @@ Ces destinations décrivent le classement de Courrier. Le filtre anti-spam reste
 | Situation | Comportement |
 | --- | --- |
 | Premier message d’un nouvel expéditeur | Le placer dans le Screener, où l’utilisateur choisit une destination. Ne pas deviner newsletter/reçu à partir du seul contenu. |
+| Réponse vérifiée à un mail envoyé depuis Courrier | En l’absence de règle explicite, reprendre le dossier de l’envoi auquel la personne répond. Ne pas créer de règle pour son adresse. Un nouveau sujet indépendant reste dans le Screener. |
 | Choix d’une destination pour un expéditeur | Enregistrer une règle par adresse d’expéditeur et domaine de boîte Courrier. Les futurs messages suivent cette règle. |
 | Modification de la règle d’un expéditeur | **Confirmé :** reclasser également tous ses messages déjà reçus dans la nouvelle boîte. |
 | Déplacement ponctuel d’un message | Distinguer « déplacer ce message » de « classer cet expéditeur », qui modifie la règle et re-classe tout son historique. |
@@ -32,6 +33,17 @@ Ces destinations décrivent le classement de Courrier. Le filtre anti-spam reste
 | Blocage par domaine ou motif | Non pris en charge ; à considérer séparément du blocage d’une adresse exacte et du filtre anti-spam. |
 
 La reclassification rétroactive est confirmée. Un déplacement ponctuel ne modifie pas la règle existante ; les prochains messages suivent donc toujours cette règle. Pour un expéditeur encore au Screener, déplacer un seul message ne valide pas les suivants : ils restent au Screener. L’interface affiche cette différence avant l’action. Une fusion manuelle est un classement atomique : pour agir sur une partie seulement, il faut d’abord séparer les fils. Sur `localhost:3004`, un fil synthétique de 2 messages et un autre de 3 ont été fusionnés, déplacés ensemble d’Inbox vers Feed puis remis dans Inbox, puis séparés. Les deux fils ont retrouvé leurs compteurs d’origine ; aucun identifiant de fusion ne subsiste. Les endpoints de déplacement isolé d’un message et de reclassement d’un expéditeur dans un groupe mixte ont répondu HTTP 409, sans mutation. Un second parcours avec deux fils du même expéditeur a confirmé que son reclassement conserve le groupe et que l’annulation restaure le dossier de la fusion ; la séparation a rendu les deux fils d’origine. Dossiers, règles et regroupements des données synthétiques de ce parcours ont été restaurés. Les migrations `0009` et `0010` sont appliquées en production. Après le déploiement de `712d5b7` (Workers version 33), deux fils synthétiques `[Courrier test fusion]` ont été réunis en une conversation de deux messages, puis séparés ; les deux fils d’origine sont revenus dans Inbox. Aucun autre message ni règle d’expéditeur n’a été modifié.
+
+### Réponses aux envois de Courrier
+
+L’exception concerne les nouvelles livraisons reçues par le Worker, pas les imports ni les messages déjà classés.
+Le serveur exige une seule adresse `From`, un résultat DMARC positif dans le premier champ
+[`Authentication-Results` ajouté par Cloudflare](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/)
+et une référence directe au message envoyé (`In-Reply-To`, ou le dernier identifiant de `References` si ce champ manque).
+DMARC authentifie le domaine, pas la personne : Courrier vérifie aussi que cette adresse figurait parmi les
+destinataires effectifs de l’envoi, que la réponse revient à la boîte expéditrice et que l’envoi n’est pas à la corbeille.
+L’objet ne sert jamais de preuve. Une référence ambiguë ou un résultat absent ne donne pas droit à cette exception.
+Le blocage, les états Set Aside et Reply Later, et les règles de classement conservent leur priorité.
 
 ### Fiche expéditeur — vérification locale
 

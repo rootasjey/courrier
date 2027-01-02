@@ -18,6 +18,8 @@ export type MailStorageBindings = {
 export type IncomingEnvelope = {
   from: string
   to: string
+  // Only the Cloudflare MX handler supplies this hint, never a raw import.
+  verifiedReplyParent?: string | null
 }
 
 export type ParsedEmail = Awaited<ReturnType<typeof PostalMime.parse>>
@@ -309,6 +311,9 @@ export async function storeIncomingEmail(
   // extraction and R2 writes cannot make a fresh claim look stale.
   const forwardingClaimedAt = legacyForwardDestination ? new Date().toISOString() : null
   const forwardingClaimToken = legacyForwardDestination ? crypto.randomUUID() : null
+  // A verified reply is the last fallback before screening. Check the sent
+  // copy at insert time (after R2 writes), not by subject or sender history.
+  // Outbound envelope_to is the comma-separated list of bare SMTP recipients.
   const statements = [
     bindings.DB.prepare(`
       INSERT OR IGNORE INTO messages (
@@ -318,6 +323,11 @@ export async function storeIncomingEmail(
       ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(
         ?,
         (SELECT folder FROM sender_rules WHERE mailbox_domain = ? AND sender_address = ?),
+        (SELECT parent.folder FROM messages parent
+          WHERE parent.message_id = ? AND parent.is_outgoing = 1
+            AND parent.mailbox_domain = ? AND lower(trim(parent.envelope_from)) = ?
+            AND parent.trashed_at IS NULL AND parent.folder IN ('Imbox', 'The Feed', 'Paper Trail')
+            AND instr(',' || lower(replace(trim(parent.envelope_to), ', ', ',')) || ',', ',' || ? || ',') > 0),
         'Screener'
       ), ?, ?
       WHERE EXISTS (
@@ -343,6 +353,10 @@ export async function storeIncomingEmail(
       mailboxDomain,
       replyLaterFolder ?? (replyBelongsToSetAsideThread || replyLinkLookupFailed ? 'Imbox' : null),
       mailboxDomain,
+      senderAddress,
+      envelope.verifiedReplyParent ?? null,
+      mailboxDomain,
+      recipientAddress,
       senderAddress,
       replyBelongsToSetAsideThread ? 1 : 0,
       replyLaterFolder ? 1 : 0,
