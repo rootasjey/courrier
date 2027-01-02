@@ -1,7 +1,6 @@
 import { deliveryAddress, deliveryFingerprintInput } from '../../shared/utils/inbound-delivery.ts'
 import { legacyMessageScope } from './legacy-forward-scope.ts'
 import PostalMime, { type Address, type Attachment } from 'postal-mime'
-import { replyReferenceOrder } from './threading.ts'
 import { extractAttachmentText, isTextExtractableAttachment } from './attachment-text.ts'
 
 export type MailStorageBindings = {
@@ -18,6 +17,8 @@ export type MailStorageBindings = {
 export type IncomingEnvelope = {
   from: string
   to: string
+  // Only the Cloudflare MX handler supplies this hint, never a raw import.
+  verifiedReplyParent?: string | null
 }
 
 export type ParsedEmail = Awaited<ReturnType<typeof PostalMime.parse>>
@@ -171,28 +172,18 @@ function findIncomingDelivery(db: D1Database, address: string, rfcMessageId: str
   `).bind(address, rfcMessageId).first<{ id: string }>()
 }
 
-// Match the same nearest parent as getThreadGrouping. For a sent message
-// the local mailbox is the sender. If another mailbox received a copy of
-// the reply, stop there rather than inheriting an older delivery's state.
-async function linkedReplyState(db: D1Database, domain: string, address: string, references: string[]) {
-  return db.prepare(`
-    SELECT folder, is_set_aside, is_reply_later FROM (
-      SELECT folder, is_set_aside, is_reply_later,
-        lower(trim(CASE WHEN is_outgoing = 1 THEN envelope_from ELSE envelope_to END)) AS local_address
-      FROM messages
-      JOIN json_each(?) AS refs ON refs.value = coalesce(rfc_message_id, message_id)
-      WHERE mailbox_domain = ? AND trashed_at IS NULL
-        AND folder IN ('Imbox', 'The Feed', 'Paper Trail')
-        AND (is_outgoing = 1 OR lower(trim(envelope_to)) = ?)
-      ORDER BY refs.key, is_outgoing DESC
-      LIMIT 1
-    )
-    WHERE local_address = ?
-  `).bind(JSON.stringify(references), domain, address, address).first<{
-    folder: 'Imbox' | 'The Feed' | 'Paper Trail'
-    is_set_aside: number
-    is_reply_later: number
-  }>()
+// Resolve only the immediate parent, preferring the sent copy over a duplicate
+// wire ID. Never fall back to a sibling mailbox or to an older ancestor.
+async function replyDeliveryId(db: D1Database, domain: string, address: string, reference: string) {
+  const row = await db.prepare(`
+    SELECT id AS parent_id, is_outgoing FROM messages
+    WHERE is_outgoing = 1 AND message_id = ? AND mailbox_domain = ?
+    UNION ALL
+    SELECT id AS parent_id, is_outgoing FROM messages
+    WHERE is_outgoing = 0 AND lower(trim(envelope_to)) = ? AND coalesce(rfc_message_id, message_id) = ?
+    ORDER BY is_outgoing DESC LIMIT 1
+  `).bind(reference, domain, address, reference).first<{ parent_id: string }>()
+  return row?.parent_id ?? null
 }
 
 export async function storeIncomingEmail(
@@ -234,21 +225,14 @@ export async function storeIncomingEmail(
   const sender = flattenAddresses(parsed.from)[0]
   const senderAddress = incomingSenderAddress(parsed, envelope)
   const mailboxDomain = envelope.to.trim().split('@').at(-1)?.toLocaleLowerCase('en-US') || ''
-  const references = replyReferenceOrder(parsed.inReplyTo || null, parsed.references || null)
-  let replyBelongsToSetAsideThread = false
-  let replyLinkLookupFailed = false
-  let replyLaterFolder: 'Imbox' | 'The Feed' | 'Paper Trail' | null = null
-
-  if (references.length) {
+  const reference = envelope.verifiedReplyParent ?? null
+  let parentId: string | null = null
+  if (reference) {
     try {
-      const parent = await linkedReplyState(bindings.DB, mailboxDomain, recipientAddress, references)
-      if (parent) {
-        replyBelongsToSetAsideThread = parent.folder === 'Imbox' && Boolean(parent.is_set_aside)
-        if (parent.is_reply_later) replyLaterFolder = parent.folder
-      }
-    } catch (error) {
-      replyLinkLookupFailed = true
-      console.error('[courrier] Could not look up the incoming reply’s thread state.', { id, error })
+      parentId = await replyDeliveryId(bindings.DB, mailboxDomain, recipientAddress, reference)
+    } catch {
+      // No parent means normal classification: explicit sender rule or Screener.
+      console.error('[courrier] Reply lookup unavailable; applying normal classification.', { id })
     }
   }
 
@@ -309,22 +293,37 @@ export async function storeIncomingEmail(
   // extraction and R2 writes cannot make a fresh claim look stale.
   const forwardingClaimedAt = legacyForwardDestination ? new Date().toISOString() : null
   const forwardingClaimToken = legacyForwardDestination ? crypto.randomUUID() : null
+  // Match participants and read priority flags at insert time, after R2 writes.
+  // Incoming parents can only continue an existing priority thread. Only an
+  // actual sent copy can admit an otherwise unknown sender to an ordinary folder.
   const statements = [
     bindings.DB.prepare(`
       INSERT OR IGNORE INTO messages (
         id, message_id, rfc_message_id, envelope_from, envelope_to, sender_name, sender_address,
         subject, sent_at, received_at, in_reply_to, references_header, text_body, raw_object_key,
-      mailbox_domain, folder, is_set_aside, is_reply_later
-      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(
-        ?,
-        (SELECT folder FROM sender_rules WHERE mailbox_domain = ? AND sender_address = ?),
-        'Screener'
-      ), ?, ?
-      WHERE EXISTS (
-        SELECT 1 FROM mailboxes mb
-        WHERE mb.id = ? AND mb.workspace_id = ? AND mb.status = 'active'
-          AND mb.archived_at IS NULL AND mb.deletion_started_at IS NULL
-      )
+        mailbox_domain, folder, is_set_aside, is_reply_later
+      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        COALESCE(
+          CASE WHEN parent.is_reply_later = 1 OR (parent.is_set_aside = 1 AND parent.folder = 'Imbox')
+            THEN parent.folder END,
+          rule.folder,
+          CASE WHEN parent.is_outgoing = 1 THEN parent.folder END,
+          'Screener'
+        ),
+        CASE WHEN parent.folder = 'Imbox' THEN parent.is_set_aside ELSE 0 END,
+        coalesce(parent.is_reply_later, 0)
+      FROM mailboxes mb
+      LEFT JOIN sender_rules rule ON rule.mailbox_domain = ? AND rule.sender_address = ?
+      LEFT JOIN messages parent ON parent.id = ?
+        AND coalesce(parent.rfc_message_id, parent.message_id) = ? AND parent.mailbox_domain = ?
+        AND parent.trashed_at IS NULL AND parent.folder IN ('Imbox', 'The Feed', 'Paper Trail')
+        AND (
+          (parent.is_outgoing = 1 AND lower(trim(parent.envelope_from)) = ?
+            AND instr(',' || lower(replace(trim(parent.envelope_to), ', ', ',')) || ',', ',' || ? || ',') > 0)
+          OR (parent.is_outgoing = 0 AND lower(trim(parent.envelope_to)) = ? AND parent.sender_address = ?)
+        )
+      WHERE mb.id = ? AND mb.workspace_id = ? AND mb.status = 'active'
+        AND mb.archived_at IS NULL AND mb.deletion_started_at IS NULL
     `).bind(
       id,
       messageId,
@@ -341,11 +340,15 @@ export async function storeIncomingEmail(
       parsed.text || '',
       rawObjectKey,
       mailboxDomain,
-      replyLaterFolder ?? (replyBelongsToSetAsideThread || replyLinkLookupFailed ? 'Imbox' : null),
       mailboxDomain,
       senderAddress,
-      replyBelongsToSetAsideThread ? 1 : 0,
-      replyLaterFolder ? 1 : 0,
+      parentId,
+      reference,
+      mailboxDomain,
+      recipientAddress,
+      senderAddress,
+      recipientAddress,
+      senderAddress,
       mailbox.id,
       mailbox.workspace_id,
     ),

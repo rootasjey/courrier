@@ -1,4 +1,5 @@
 import { canUseLegacyForward } from './legacy-forward-scope.ts'
+import { verifiedReplyParent } from './verified-reply.ts'
 import {
   IncomingMailboxUnconfiguredError,
   isBlockedSender,
@@ -160,7 +161,11 @@ export async function handleIncomingEmail(
     rawEmail ??= await new Response(message.raw).arrayBuffer()
     result = await store(
       rawEmail,
-      { from: message.from, to: message.to },
+      {
+        from: message.from,
+        to: message.to,
+        verifiedReplyParent: parsedEmail ? verifiedReplyParent(parsedEmail) : null,
+      },
       env,
       parsedEmail,
       destination || undefined,
