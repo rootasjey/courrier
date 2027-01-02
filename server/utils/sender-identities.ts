@@ -8,12 +8,20 @@ type SenderRow = SenderIdentity & {
   is_primary: number
 }
 
-// A separate service binding is required for person-to-person correspondence.
+// The temporary delivery test is stricter than two independent Cloudflare
+// allowlists: each sender may only reach the other controlled mailbox.
+function testRecipient(address: string) {
+  if (address === 'hello@courrier.day') return 'jeremie@corpinot.cc'
+  if (address === 'jeremie@corpinot.cc') return 'hello@courrier.day'
+}
+
 // EMAIL is restricted to the original pilot. ACCOUNT_EMAIL is not a mailbox.
 function transportFor(env: MailStorageBindings, workspaceId: string, row: SenderRow) {
   if (row.transport === 'pilot' && workspaceId === 'legacy-courrier-workspace'
     && row.address === 'courrier-test@verbatims.cc') return env.EMAIL
   if (row.transport === 'correspondence' && row.address !== 'courrier-test@verbatims.cc') {
+    // Never fall back to another transport if the test binding rejects a sender.
+    if (env.CORRESPONDENCE_TEST) return testRecipient(row.address) ? env.CORRESPONDENCE_TEST : undefined
     return env.CORRESPONDENCE
   }
 }
@@ -106,4 +114,33 @@ export async function confirmedSender(env: MailStorageBindings, user: AccountUse
     throw createError({ statusCode: 409, statusMessage: 'L’adresse d’envoi a changé. Recharge le brouillon.' })
   }
   return { ...sender, revision: body.revision }
+}
+
+export function assertTestRecipients(env: MailStorageBindings, sender: SenderRow, recipients: string[]) {
+  if (!env.CORRESPONDENCE_TEST || sender.transport !== 'correspondence') return
+
+  const target = testRecipient(sender.address)
+  if (!target || !recipients.length || recipients.some(address => address.toLowerCase() !== target)) {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'Envoi de test limité à l’autre adresse autorisée. Vérifie les champs À, Cc et Cci.',
+    })
+  }
+}
+
+// Use the envelope read from D1, never a recipient list from the confirmation.
+export async function confirmedDelivery(
+  env: MailStorageBindings, user: AccountUser, body: SenderConfirmation | undefined,
+  recipients: string[], domain?: string,
+) {
+  const sender = await confirmedSender(env, user, body, domain)
+  assertTestRecipients(env, sender, recipients)
+  return sender
+}
+
+export function isDefiniteRefusal(env: MailStorageBindings, sender: SenderRow, code: string) {
+  if (sender.transport === 'pilot') {
+    return !!code && !['E_INTERNAL_SERVER_ERROR', 'E_RATE_LIMIT_EXCEEDED', 'E_DELIVERY_FAILED'].includes(code)
+  }
+  return !!env.CORRESPONDENCE_TEST && ['E_RECIPIENT_NOT_ALLOWED', 'E_SENDER_NOT_VERIFIED'].includes(code)
 }

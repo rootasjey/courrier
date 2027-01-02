@@ -9,6 +9,7 @@ export type MailStorageBindings = {
   MAIL_STORE: R2Bucket
   EMAIL?: SendEmail
   CORRESPONDENCE?: Pick<SendEmail, 'send'>
+  CORRESPONDENCE_TEST?: Pick<SendEmail, 'send'>
   MAIL_OUTBOX?: Queue<{ jobId: string }>
   COURRIER_LEGACY_FORWARD_TO?: string
 }

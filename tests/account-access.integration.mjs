@@ -614,6 +614,20 @@ try {
   console.log('Building the current app for the local authentication integration test.')
   buildCurrentApp()
 
+  await check('the delivery test is restricted in both directions and absent from previews', async () => {
+    const config = JSON.parse(await readFile(path.join(root, '.output/server/wrangler.json'), 'utf8'))
+    const pair = ['hello@courrier.day', 'jeremie@corpinot.cc']
+    const testBinding = config.send_email.filter(binding => binding.name === 'CORRESPONDENCE_TEST')
+    assert.deepEqual(testBinding, [{
+      name: 'CORRESPONDENCE_TEST',
+      allowed_sender_addresses: pair,
+      allowed_destination_addresses: pair,
+      remote: false,
+    }])
+    assert.ok(!config.send_email.some(binding => binding.name === 'CORRESPONDENCE'))
+    assert.deepEqual(config.previews.send_email.map(binding => binding.name).sort(), ['ACCOUNT_EMAIL', 'EMAIL'])
+  })
+
   await check('the built Worker isolates account mail from the pilot and restricts both preview recipients', async () => {
     const config = JSON.parse(await readFile(path.join(root, '.output/server/wrangler.json'), 'utf8'))
     for (const [name, sender] of [['ACCOUNT_EMAIL', 'hello@courrier.day'], ['EMAIL', 'courrier-test@verbatims.cc']]) {

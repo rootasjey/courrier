@@ -44,7 +44,33 @@ Pour activer une nouvelle adresse, l’opérateur doit :
 3. Déclarer uniquement la boîte validée dans `mailbox_senders` avec son identifiant, l’espace, l’adresse exacte et le transport `correspondence`. Il n’existe pas de route utilisateur pour autoriser un domaine entier. Vérifier les accès individuels avant de choisir l’adresse principale.
 4. Tester sur une boîte contrôlée avec autorisation préalable. Contrôler le From réel, les résultats SPF/DKIM/DMARC, le classement de la copie et le fil de réponse. Si le transport ou le droit manque, l’identité doit être absente du sélecteur.
 
-Les tests utilisent des domaines fictifs, un transport simulé et une base isolée. `npm run test:email` vérifie le stockage et les envois simulés ; `npm run test:auth` couvre les droits via HTTP et le parcours de rédaction dans Chromium. Ils ne prouvent pas la délivrabilité externe.
+Les tests utilisent un transport simulé et une base isolée. `npm run test:email` vérifie le stockage et les envois simulés ; `npm run test:auth` couvre les droits via HTTP et le parcours de rédaction dans Chromium. Ils ne prouvent pas la délivrabilité externe.
+
+### Test de livraison entre deux boîtes contrôlées
+
+Le binding temporaire `CORRESPONDENCE_TEST` ne sert qu’à vérifier le trajet entre
+`hello@courrier.day` et `jeremie@corpinot.cc`. Cloudflare limite séparément les
+[expéditeurs et les destinataires](https://developers.cloudflare.com/email-service/configuration/send-bindings/).
+Le serveur exige en plus que chaque destinataire (À, Cc et Cci) soit l’autre boîte.
+Il vérifie le brouillon avant sa réservation et juste avant la remise au fournisseur.
+Un refus local laisse le brouillon modifiable. Si la remise est incertaine, ne pas réessayer automatiquement.
+
+- **Déploiement :** ni migration automatique ni changement des adresses principales. Le test
+  n’est pas disponible en preview. `remote: false` protège le développement local, pas un Worker déployé.
+  Les notifications de compte, le pilote historique et les transferts de réception restent indépendants.
+- **Activation distincte :** après accord, vérifier la version du Worker, les deux listes
+  et les accès. Contrôler aussi les éventuelles redirections existantes à la réception.
+  Appliquer uniquement à la base prévue [le script opérateur](../scripts/lib/provision-correspondence-test.sql).
+  Il ajoute les deux identités ensemble si le même propriétaire, administrateur de plateforme,
+  est seul habilité à envoyer depuis les deux boîtes. Si aucune ligne n’est ajoutée, vérifier
+  l’état des deux identités avant de poursuivre. Ne pas élargir les droits d’accès.
+- **Vérification :** choisir explicitement l’expéditeur dans son espace, jamais le pilote historique.
+  Après validation du message et de sa destination, envoyer un test sans données sensibles,
+  puis vérifier l’arrivée, l’authentification et le rattachement de la réponse au fil.
+- **Arrêt :** revenir au Worker sans le binding de test ni transport général. Pour retirer
+  les deux autorisations créées, vérifier leurs identifiants et leur usage avant toute suppression.
+  L’ouverture à d’autres destinataires nécessite une décision et un déploiement séparés :
+  conserver la liste d’expéditeurs et les contrôles D1. Le test ne valide pas les usages non transactionnels.
 
 ## Notifications de compte
 
